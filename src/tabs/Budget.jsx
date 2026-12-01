@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { FURNISH_CATS, FURNISH_SEED, furnishTotals } from './furnishItems'
 
 // 予算：土地・建物の総額と借入額の試算。お金ちゃんの「家」タブにも埋め込んで同じ画面を表示する
 const M2_PER_TSUBO = 3.305785
@@ -28,7 +29,8 @@ export const MISC_ITEMS = [
   { key: 'land_loan',     group: 'land', label: '土地の融資諸経費', note: '銀行保証料・事務手数料・金消契約印紙代など（土地の分）' },
   { key: 'land_reserve',  group: 'land', label: '予備費（土地）', note: '' },
   { key: 'land_fees',     group: 'land', label: 'その他（土地）', note: '' },
-  { key: 'furniture',  label: '家具・家電', note: '' },
+  { key: 'furniture',  label: '家具・家電', note: '', list: 'furniture' },
+  { key: 'diy',        label: 'DIY（外構・植栽など）', note: '柵・ゲート・薪棚・駐輪場・植栽・すのこベンチ', list: 'diy' },
   { key: 'moving',     label: '引越し', note: '' },
 ]
 
@@ -81,8 +83,8 @@ export default function Budget({ ctx, embedded }) {
     if (p.error) return setStatus('error')
     exists.current = Boolean(p.data)
     setPlan(p.data
-      ? { ...EMPTY, ...Object.fromEntries(Object.entries(p.data).map(([k, v]) => [k, v ?? (FIELDS.includes(k) ? '' : v)])), misc_items: p.data.misc_items || {} }
-      : { ...EMPTY, misc_items: {} })
+      ? { ...EMPTY, ...Object.fromEntries(Object.entries(p.data).map(([k, v]) => [k, v ?? (FIELDS.includes(k) ? '' : v)])), misc_items: p.data.misc_items || {}, furnish_items: p.data.furnish_items || null }
+      : { ...EMPTY, misc_items: {}, furnish_items: null })
     setLands(l.data || [])
     setBuilders(b.data || [])
   }, [hid])
@@ -106,16 +108,17 @@ export default function Budget({ ctx, embedded }) {
       row.misc_items = Object.keys(items).length ? items : null
       const rr = calcPlan(plan)
       if (rr.hasItems) row.misc_cost = rr.miscCost
+      row.furnish_items = plan.furnish_items?.length ? plan.furnish_items : null
       let { error } = await supabase.from('house_plans').upsert(row)
       // 諸経費（migration 0008）・贈与（0009）の列がまだ無いデータベースでは、その列だけ外して保存する
       const dropped = []
-      for (const col of ['misc_cost', 'gift', 'misc_items']) {
+      for (const col of ['misc_cost', 'gift', 'misc_items', 'furnish_items']) {
         if (!error || !String(error.message || '').includes(col)) continue
         delete row[col]
         dropped.push(col)
         ;({ error } = await supabase.from('house_plans').upsert(row))
       }
-      if (!error && dropped.some((c) => (c === 'misc_items' ? rr.hasItems : plan[c] !== '' && plan[c] != null))) {
+      if (!error && dropped.some((c) => (c === 'misc_items' ? rr.hasItems : c === 'furnish_items' ? Boolean(plan.furnish_items?.length) : plan[c] !== '' && plan[c] != null))) {
         dirty.current = false; exists.current = true; return setStatus('nomisc')
       }
       dirty.current = false
@@ -127,6 +130,16 @@ export default function Budget({ ctx, embedded }) {
   }, [plan, hid])
 
   const update = (patch) => { dirty.current = true; setPlan((p) => ({ ...p, ...patch })) }
+  // 品目リストを変えたら、カテゴリごとの合計（万円）を諸経費の内訳に入れる → お金ちゃんにもそのまま渡る
+  const setFurnish = (list) => {
+    const t = furnishTotals(list)
+    dirty.current = true
+    setPlan((p) => {
+      const mi = { ...(p.misc_items || {}) }
+      FURNISH_CATS.forEach((c) => { mi[c.key] = list.some((x) => x.cat === c.key) ? Math.round(t[c.key] / 1000) / 10 : '' })
+      return { ...p, furnish_items: list, misc_items: mi }
+    })
+  }
 
   // 埋め込み時：親（お金ちゃん）へ高さと計算結果を伝える。まだ予算がなければ親から初期値を受け取る
   const result = useMemo(() => (plan ? calcPlan(plan) : null), [plan])
@@ -228,7 +241,8 @@ export default function Budget({ ctx, embedded }) {
           <details className="rounded-lg bg-stone-50 px-2 py-1" open={r.hasItems}>
             <summary className="cursor-pointer py-1 text-xs font-bold text-stone-600">諸経費の内訳を入れる</summary>
             {MISC_ITEMS.filter((it) => !it.group).map((it) => (
-              <MiscRow key={it.key} it={it} plan={plan} update={update} r={r} />
+              <MiscRow key={it.key} it={it} plan={plan} update={update} r={r}
+                locked={it.list && plan.furnish_items?.some((x) => x.cat === it.list)} />
             ))}
             <details className="my-1 rounded-lg border border-stone-200 bg-white px-2 py-1" open={landFeesTotal > 0}>
               <summary className="flex cursor-pointer items-center justify-between py-1 text-sm text-stone-600">
@@ -255,6 +269,8 @@ export default function Budget({ ctx, embedded }) {
           <Row label="借入金"><span className={`font-bold ${r.loan < 0 ? 'text-rose-600' : ''}`}>{r.total ? fmtMan(r.loan) : '—'}</span></Row>
         </section>
 
+        <FurnishSection list={plan.furnish_items} setList={setFurnish} />
+
         <p className="text-center text-[11px] text-stone-400">homest とお金ちゃんの「家」タブで同じ内容を表示しています</p>
       </div>
     </div>
@@ -262,7 +278,15 @@ export default function Budget({ ctx, embedded }) {
 }
 
 // 諸経費の内訳の1行
-function MiscRow({ it, plan, update, r }) {
+function MiscRow({ it, plan, update, r, locked }) {
+  if (locked) {
+    return (
+      <div>
+        <Row label={it.label}><span className="font-bold">{fmtMan(num(plan.misc_items?.[it.key]))}</span></Row>
+        <p className="-mt-1 mb-1 text-[11px] text-stone-400">下の「家具・家電とDIYの品目」の合計です</p>
+      </div>
+    )
+  }
   return (
     <div>
       <NumRow label={it.label} unit="万円" value={plan.misc_items?.[it.key] ?? ''}
@@ -318,5 +342,109 @@ function Select({ label, value, options, onChange }) {
         {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
       </select>
     </label>
+  )
+}
+
+// 家具・家電とDIYの品目リスト（夫婦で相談しながら編集する）
+const yen = (n) => `${Math.round(n).toLocaleString()}円`
+const newId = () => Math.random().toString(36).slice(2, 10)
+
+function FurnishSection({ list, setList }) {
+  const items = list || []
+  const t = furnishTotals(items)
+  const edit = (id, patch) => setList(items.map((x) => (x.id === id ? { ...x, ...patch } : x)))
+  const remove = (id) => setList(items.filter((x) => x.id !== id))
+  const add = (cat) => setList([...items, { id: newId(), cat, name: '', qty: 1, price: '', on: true, url: '', note: '' }])
+  const seed = () => setList([...items, ...FURNISH_SEED.filter((s) => !items.some((x) => x.name === s.name)).map((s) => ({ ...s, id: newId(), on: true }))])
+  return (
+    <section className="space-y-2 rounded-xl bg-white p-3 shadow-sm">
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-bold">🛋️ 家具・家電とDIYの品目</h3>
+        <span className="text-sm font-bold">{t.all ? fmtMan(t.all / 10000) : '—'}</span>
+      </div>
+      <p className="text-[11px] text-stone-400">
+        チェックを入れた品目の合計が、諸経費の「家具・家電」「DIY」に入ります（お金ちゃんの「家」タブにも反映）。値段は1つあたりの税込の円です
+      </p>
+      {!items.length && (
+        <button type="button" onClick={seed}
+          className="w-full rounded-lg border border-moss px-3 py-2 text-sm font-bold text-moss">
+          3Dプランの品目と目安の値段を入れる
+        </button>
+      )}
+      {FURNISH_CATS.map((c) => {
+        const rows = items.filter((x) => x.cat === c.key)
+        return (
+          <details key={c.key} className="rounded-lg border border-stone-200 px-2 py-1" open>
+            <summary className="flex cursor-pointer items-center justify-between py-1 text-sm">
+              <span className="font-bold text-stone-700">{c.label}<span className="ml-1 text-[11px] font-normal text-stone-400">{rows.length}品目</span></span>
+              <span className="font-bold">{t[c.key] ? yen(t[c.key]) : '—'}</span>
+            </summary>
+            <div className="divide-y divide-stone-100">
+              {rows.map((x) => <FurnishRow key={x.id} x={x} edit={edit} remove={remove} />)}
+            </div>
+            <button type="button" onClick={() => add(c.key)} className="my-1 text-xs font-bold text-moss">＋ 品目を追加</button>
+          </details>
+        )
+      })}
+      {items.length > 0 && (
+        <button type="button" onClick={seed} className="text-[11px] text-stone-400 underline">
+          目安リストから足りない品目を追加
+        </button>
+      )}
+    </section>
+  )
+}
+
+function FurnishRow({ x, edit, remove }) {
+  const sub = (Number(x.qty) || 0) * (Number(x.price) || 0)
+  const [open, setOpen] = useState(false)
+  return (
+    <div className={`py-1.5 ${x.on ? '' : 'opacity-50'}`}>
+      <div className="flex items-center gap-1.5">
+        <input type="checkbox" checked={x.on !== false} onChange={(e) => edit(x.id, { on: e.target.checked })} className="h-4 w-4 shrink-0" />
+        <input type="text" value={x.name} placeholder="品目" onChange={(e) => edit(x.id, { name: e.target.value })}
+          className="min-w-0 flex-1 rounded border border-stone-200 px-1.5 py-1 text-sm" />
+        <button type="button" onClick={() => setOpen(!open)} className="shrink-0 px-1 text-xs text-stone-400">{open ? '▲' : '▼'}</button>
+      </div>
+      <div className="mt-1 flex items-center justify-end gap-1 pl-6 text-xs text-stone-500">
+        <YenInput value={x.price} onChange={(v) => edit(x.id, { price: v })} className="w-24" />
+        <span>円 ×</span>
+        <YenInput value={x.qty} onChange={(v) => edit(x.id, { qty: v })} className="w-12" />
+        <span className="w-24 text-right font-bold text-ink">{sub ? yen(sub) : '—'}</span>
+      </div>
+      {open ? (
+        <div className="mt-1 space-y-1 pl-6">
+          <input type="url" value={x.url || ''} placeholder="商品ページのURL" onChange={(e) => edit(x.id, { url: e.target.value })}
+            className="w-full rounded border border-stone-200 px-1.5 py-1 text-xs" />
+          <textarea value={x.note || ''} placeholder="メモ（サイズ・色・相談したことなど）" rows={2} onChange={(e) => edit(x.id, { note: e.target.value })}
+            className="w-full rounded border border-stone-200 px-1.5 py-1 text-xs" />
+          <button type="button" onClick={() => remove(x.id)} className="text-xs text-rose-600">この品目を削除</button>
+        </div>
+      ) : (
+        (x.note || x.url) && (
+          <p className="pl-6 text-[11px] text-stone-400">
+            {x.note}{x.url && <> <a href={x.url} target="_blank" rel="noreferrer" className="text-moss underline">商品ページ</a></>}
+          </p>
+        )
+      )}
+    </div>
+  )
+}
+
+function YenInput({ value, onChange, className }) {
+  const [draft, setDraft] = useState(null)
+  return (
+    <input type="text" inputMode="decimal" placeholder="0"
+      className={`rounded border border-stone-300 px-1.5 py-1 text-right text-sm ${className}`}
+      value={draft ?? fmtInput(value)}
+      onFocus={() => setDraft(fmtInput(value))}
+      onChange={(e) => {
+        const raw = e.target.value
+        setDraft(raw)
+        const n = Number(raw.replace(/[,\s]/g, ''))
+        if (raw.trim() === '') onChange('')
+        else if (!Number.isNaN(n)) onChange(n)
+      }}
+      onBlur={() => setDraft(null)} />
   )
 }
