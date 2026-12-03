@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { supabase, authErrorFromUrl } from '../lib/supabase'
 
 export function Login() {
@@ -108,6 +108,17 @@ export function HouseholdSetup({ onDone }) {
   const [code, setCode] = useState(params.get('join') || '')
   const [displayName, setDisplayName] = useState('')
   const [busy, setBusy] = useState(false)
+  const [email, setEmail] = useState('')
+  useEffect(() => { supabase.auth.getUser().then(({ data }) => setEmail(data.user?.email || '')) }, [])
+
+  // 別のGoogleアカウントで入り直す（Googleのアカウント選択画面を必ず出す）
+  const switchAccount = async () => {
+    await supabase.auth.signOut()
+    await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: window.location.origin + window.location.pathname + window.location.search, queryParams: { prompt: 'select_account' } },
+    })
+  }
 
   const submit = async () => {
     if (!displayName.trim()) return alert('表示名を入れてください')
@@ -138,6 +149,11 @@ export function HouseholdSetup({ onDone }) {
         <button disabled={busy} className="min-h-12 w-full rounded-lg bg-moss font-bold text-white disabled:opacity-40" onClick={submit}>
           {mode === 'create' ? 'はじめる' : '参加する'}
         </button>
+      </div>
+      <div className="mt-6 space-y-2 rounded-lg bg-stone-100 p-3 text-center text-xs text-stone-600">
+        <p>ログイン中：<b className="break-all">{email || '—'}</b></p>
+        <p>すでに使っていたのにこの画面が出た場合は、別のアカウントでログインしています。</p>
+        <button className="min-h-10 w-full rounded-lg border border-stone-300 bg-white font-bold" onClick={switchAccount}>別のGoogleアカウントでログインし直す</button>
       </div>
     </Shell>
   )
