@@ -33,6 +33,65 @@ function placeChild(parent, wishes) {
   return { x: parent.x + R * Math.cos(angle), y: parent.y + R * Math.sin(angle) }
 }
 
+// ───────── 親を動かしたとき、配下を周りの空きスペースへ並べ直す ─────────
+// 位置(x,y)はノードの左上。大きさは文字数からおおよそで見積もる
+const boxOf = (w, p = w) => {
+  const width = Math.min(160, Math.max(56, (w.title || '').length * 13 + 26))
+  return { x: p.x, y: p.y, w: width, h: 40 }
+}
+const overlaps = (a, b, pad = 14) =>
+  a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad
+
+export function relayoutSubtree(rootId, rootPos, wishes) {
+  const byId = Object.fromEntries(wishes.map((w) => [w.id, w]))
+  const kidsOf = {}
+  wishes.forEach((w) => { if (w.parent_id) (kidsOf[w.parent_id] ||= []).push(w) })
+  const subtree = new Set([rootId]); const st = [rootId]
+  while (st.length) { const id = st.pop(); (kidsOf[id] || []).forEach((k) => { subtree.add(k.id); st.push(k.id) }) }
+  // 配下以外のノードは障害物
+  const occupied = wishes.filter((w) => !subtree.has(w.id)).map((w) => boxOf(w))
+  const pos = { [rootId]: { x: rootPos.x, y: rootPos.y } }
+  occupied.push(boxOf(byId[rootId], rootPos))
+  const center = (w, p) => { const b = boxOf(w, p); return { x: b.x + b.w / 2, y: b.y + b.h / 2 } }
+
+  const queue = [rootId]
+  while (queue.length) {
+    const pid = queue.shift(); const parent = byId[pid]
+    const kids = kidsOf[pid] || []
+    if (!kids.length) continue
+    const pc = center(parent, pos[pid])
+    // 外向きの方向：親の親から見た向き（中心ノードの真下なら右向き）
+    const gp = parent.parent_id && byId[parent.parent_id]
+    const gpPos = gp && (pos[gp.id] || gp)
+    const gc = gp ? center(gp, gpPos) : null
+    const base = gc ? Math.atan2(pc.y - gc.y, pc.x - gc.x) : 0
+    // 元の並び順（親から見た角度の順）をなるべく保つ
+    const oldPc = center(parent, parent)
+    const oldBase = gp ? Math.atan2(oldPc.y - center(gp, gp).y, oldPc.x - center(gp, gp).x) : 0
+    const rel = (k) => { let a = Math.atan2(center(k, k).y - oldPc.y, center(k, k).x - oldPc.x) - oldBase; while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a }
+    const sorted = [...kids].sort((a, b) => rel(a) - rel(b))
+    const n = sorted.length
+    const spread = Math.min(Math.PI * 1.1, 0.5 * (n - 1))
+    sorted.forEach((k, i) => {
+      const want = base + (n > 1 ? -spread / 2 + (spread * i) / (n - 1) : 0)
+      let best = null
+      outer: for (const R of [170, 220, 270, 330, 400]) {
+        for (const off of [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.1, -1.1, 1.5, -1.5]) {
+          const a = want + off
+          const c = { x: pc.x + R * Math.cos(a), y: pc.y + R * Math.sin(a) }
+          const b = boxOf(k, { x: c.x - boxOf(k).w / 2, y: c.y - 20 })
+          if (!occupied.some((o) => overlaps(o, b))) { best = b; break outer }
+        }
+      }
+      if (!best) { const c = { x: pc.x + 170 * Math.cos(want), y: pc.y + 170 * Math.sin(want) }; best = boxOf(k, { x: c.x - boxOf(k).w / 2, y: c.y - 20 }) }
+      pos[k.id] = { x: Math.round(best.x), y: Math.round(best.y) }
+      occupied.push(best)
+      queue.push(k.id)
+    })
+  }
+  return pos
+}
+
 // ───────── 箇条書き（インデント）テキストの読み取り ─────────
 // 例：「薪ストーブ」「  ・リビングの中心」のように、字下げで親子を表す
 export function parseOutline(text) {
@@ -208,6 +267,16 @@ function MindMapInner({ ctx }) {
     if (error) alert(error.message)
   }
 
+  // 位置をまとめて反映（親子の付け替えがあれば一緒に）
+  const applyPositions = async (pos, extra = {}) => {
+    setWishes((ws) => ws.map((w) => (pos[w.id] ? { ...w, ...pos[w.id], ...(extra[w.id] || {}) } : w)))
+    const now = new Date().toISOString()
+    const results = await Promise.all(Object.entries(pos).map(([id, p]) =>
+      supabase.from('wishes').update({ ...p, ...(extra[id] || {}), updated_at: now }).eq('id', id)))
+    const failed = results.find((r) => r.error)
+    if (failed) { alert(failed.error.message); load() }
+  }
+
   // ドラッグ中に重なっているノード（いちばん近いもの）と、落としたときの動き
   const dropTargetOf = (node) => {
     const cx = node.position.x + (node.measured?.width || 0) / 2; const cy = node.position.y + (node.measured?.height || 0) / 2
@@ -231,7 +300,16 @@ function MindMapInner({ ctx }) {
     const target = w?.parent_id ? dropTargetOf(node) : null
     showDrop(null)
     const snapBack = () => setNodes((ns) => ns.map((n) => (n.id === node.id ? { ...n, position: { x: w.x, y: w.y } } : n)))
-    if (!target) return patch(node.id, { x: node.position.x, y: node.position.y })
+    if (!target) {
+      const p = { x: node.position.x, y: node.position.y }
+      // 中心ノードは全体をそのまま平行移動、それ以外は配下を新しい位置の周りへ並べ直す
+      if (!w.parent_id) {
+        const dx = p.x - w.x; const dy = p.y - w.y
+        return applyPositions(Object.fromEntries(wishes.map((x) => [x.id, { x: x.x + dx, y: x.y + dy }])))
+      }
+      if (!(childrenOf[node.id] || []).length) return patch(node.id, p)
+      return applyPositions(relayoutSubtree(node.id, p, wishes))
+    }
     if (target.kind === 'ng') return snapBack()
     if (target.kind === 'swap') return swapWithParent(node.id)
     if (target.id === w.parent_id) return snapBack()
@@ -287,18 +365,12 @@ function MindMapInner({ ctx }) {
     if (!node || !np || node.parent_id === newParentId) return
     if (newParentId === id || descendants(id).includes(newParentId)) return alert('自分自身や、自分の下にあるノードには付け替えられません')
     const others = wishes.filter((w) => w.id !== id && !descendants(id).includes(w.id))
-    const pos = placeChild(np, others)
-    const dx = pos.x - node.x; const dy = pos.y - node.y
-    const moved = [id, ...descendants(id)]
-    setWishes((ws) => ws.map((w) => (moved.includes(w.id) ? { ...w, x: w.x + dx, y: w.y + dy, ...(w.id === id ? { parent_id: newParentId } : {}) } : w)))
+    const start = placeChild(np, others)
+    // 新しい親の下に付けた状態で、配下を周りの空きへ並べ直す
+    const next = wishes.map((w) => (w.id === id ? { ...w, parent_id: newParentId } : w))
+    const pos = relayoutSubtree(id, start, next)
     if (np.collapsed) patch(newParentId, { collapsed: false })
-    const now = new Date().toISOString()
-    const results = await Promise.all(moved.map((mid) => {
-      const w = byId[mid]
-      return supabase.from('wishes').update({ x: w.x + dx, y: w.y + dy, ...(mid === id ? { parent_id: newParentId } : {}), updated_at: now }).eq('id', mid)
-    }))
-    const failed = results.find((r) => r.error)
-    if (failed) { alert(failed.error.message); load() }
+    await applyPositions(pos, { [id]: { parent_id: newParentId } })
     setSelectedId(id)
   }
 
