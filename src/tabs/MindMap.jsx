@@ -356,6 +356,21 @@ function MindMapInner({ ctx }) {
 
   const sel = selectedId && byId[selectedId]
 
+  // キーボードの Delete / Backspace（Macのdelete）で選択中のノードを削除
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return
+      const t = e.target
+      if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return
+      if (!selectedId || !byId[selectedId] || editId || moveFrom) return
+      e.preventDefault()
+      if (!byId[selectedId].parent_id) return alert('中心ノードは削除できません')
+      removeWish(selectedId)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
   return (
     <div className="absolute inset-0">
       <ReactFlow
@@ -369,6 +384,7 @@ function MindMapInner({ ctx }) {
         onNodeClick={(_e, n) => onNodeTap(n.id)}
         onPaneClick={() => setSelectedId(null)}
         nodesConnectable={false}
+        deleteKeyCode={null}
         elementsSelectable={false}
         zoomOnDoubleClick={false}
         nodeDragThreshold={6}
