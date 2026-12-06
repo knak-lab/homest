@@ -54,12 +54,18 @@ export function parseOutline(text) {
 const hiddenHandle = { top: '50%', left: '50%', opacity: 0, pointerEvents: 'none', width: 1, height: 1, minWidth: 0, minHeight: 0, border: 0 }
 
 function WishNode({ data }) {
-  const { wish, isRoot, selected, hiddenCount, attachCount, creatorColor } = data
+  const { wish, isRoot, selected, hiddenCount, attachCount, creatorColor, drop } = data
+  const dropRing = drop === 'child' ? 'ring-4 ring-sky-500' : drop === 'swap' ? 'ring-4 ring-amber-500' : drop === 'ng' ? 'ring-4 ring-red-400 opacity-60' : ''
   return (
     <div
-      className={`relative rounded-2xl border border-stone-300 px-3 py-2 text-center shadow-sm ${isRoot ? 'min-w-28 text-base font-bold' : 'text-sm'} ${selected ? 'ring-3 ring-moss' : ''}`}
+      className={`relative rounded-2xl border border-stone-300 px-3 py-2 text-center shadow-sm ${isRoot ? 'min-w-28 text-base font-bold' : 'text-sm'} ${selected && !drop ? 'ring-3 ring-moss' : ''} ${dropRing}`}
       style={{ background: wish.color, maxWidth: 160 }}
     >
+      {drop && (
+        <span className={`absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold text-white ${drop === 'child' ? 'bg-sky-500' : drop === 'swap' ? 'bg-amber-500' : 'bg-red-400'}`}>
+          {drop === 'child' ? 'ここの子にする' : drop === 'swap' ? '親子を入れ替え' : '移動できません'}
+        </span>
+      )}
       <Handle type="target" position={Position.Top} style={hiddenHandle} isConnectable={false} />
       <Handle type="source" position={Position.Top} style={hiddenHandle} isConnectable={false} />
       {creatorColor && !isRoot && <span className="absolute -top-1 -left-1 h-2.5 w-2.5 rounded-full border border-white" style={{ background: creatorColor }} />}
@@ -117,7 +123,8 @@ function MindMapInner({ ctx }) {
   const [insertFor, setInsertFor] = useState(null)
   const [moveFrom, setMoveFrom] = useState(null) // 親を付け替えるノード（移動先を選んでいる間）
   const [nodes, setNodes, onNodesChange] = useNodesState([])
-  const { fitView } = useReactFlow()
+  const { fitView, getIntersectingNodes } = useReactFlow()
+  const [lastTap, setLastTap] = useState({ id: null, t: 0 }) // ダブルタップ判定
 
   const load = useCallback(async () => {
     const [w, a] = await Promise.all([
@@ -201,7 +208,41 @@ function MindMapInner({ ctx }) {
     if (error) alert(error.message)
   }
 
-  const onNodeDragStop = (_e, node) => patch(node.id, { x: node.position.x, y: node.position.y })
+  // ドラッグ中に重なっているノード（いちばん近いもの）と、落としたときの動き
+  const dropTargetOf = (node) => {
+    const cx = node.position.x + (node.measured?.width || 0) / 2; const cy = node.position.y + (node.measured?.height || 0) / 2
+    const hits = getIntersectingNodes(node).filter((n) => n.id !== node.id)
+    if (!hits.length) return null
+    const d = (n) => Math.hypot(n.position.x + (n.measured?.width || 0) / 2 - cx, n.position.y + (n.measured?.height || 0) / 2 - cy)
+    const t = hits.reduce((a, b) => (d(b) < d(a) ? b : a))
+    const w = byId[node.id]
+    let kind = 'child'
+    if (t.id === w.parent_id) kind = byId[t.id]?.parent_id ? 'swap' : 'ng'
+    else if (descendants(node.id).includes(t.id)) kind = 'ng'
+    return { id: t.id, kind }
+  }
+  const showDrop = (target) => setNodes((ns) => ns.map((n) => {
+    const drop = target && n.id === target.id ? target.kind : undefined
+    return n.data.drop === drop ? n : { ...n, data: { ...n.data, drop } }
+  }))
+  const onNodeDrag = (_e, node) => { if (byId[node.id]?.parent_id) showDrop(dropTargetOf(node)) }
+  const onNodeDragStop = (_e, node) => {
+    const w = byId[node.id]
+    const target = w?.parent_id ? dropTargetOf(node) : null
+    showDrop(null)
+    const snapBack = () => setNodes((ns) => ns.map((n) => (n.id === node.id ? { ...n, position: { x: w.x, y: w.y } } : n)))
+    if (!target) return patch(node.id, { x: node.position.x, y: node.position.y })
+    if (target.kind === 'ng') return snapBack()
+    if (target.kind === 'swap') return swapWithParent(node.id)
+    if (target.id === w.parent_id) return snapBack()
+    reparent(node.id, target.id)
+  }
+  const onNodeTap = (id) => {
+    if (moveFrom) return reparent(moveFrom, id)
+    const now = Date.now()
+    if (lastTap.id === id && now - lastTap.t < 350) { setLastTap({ id: null, t: 0 }); setSelectedId(id); return setEditId(id) }
+    setLastTap({ id, t: now }); setSelectedId(id)
+  }
 
   // 選んだノードと親を入れ替える（親の位置・ほかの子は選んだノードへ、選んだノードの子は元の親へ）
   const swapWithParent = async (id) => {
@@ -323,8 +364,9 @@ function MindMapInner({ ctx }) {
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
+        onNodeDrag={onNodeDrag}
         onNodeDragStop={onNodeDragStop}
-        onNodeClick={(_e, n) => (moveFrom ? reparent(moveFrom, n.id) : setSelectedId(n.id))}
+        onNodeClick={(_e, n) => onNodeTap(n.id)}
         onPaneClick={() => setSelectedId(null)}
         nodesConnectable={false}
         elementsSelectable={false}
