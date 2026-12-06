@@ -115,6 +115,7 @@ function MindMapInner({ ctx }) {
   const [editId, setEditId] = useState(null)
   const [addParentId, setAddParentId] = useState(null)
   const [insertFor, setInsertFor] = useState(null)
+  const [moveFrom, setMoveFrom] = useState(null) // 親を付け替えるノード（移動先を選んでいる間）
   const [nodes, setNodes, onNodesChange] = useNodesState([])
   const { fitView } = useReactFlow()
 
@@ -238,6 +239,28 @@ function MindMapInner({ ctx }) {
     setSelectedId(data.id)
   }
 
+  // 親を付け替える：配下ごと、選んだノードの子にする（位置も新しい親のそばへ配下ごと移す）
+  const reparent = async (id, newParentId) => {
+    setMoveFrom(null)
+    const node = byId[id]; const np = byId[newParentId]
+    if (!node || !np || node.parent_id === newParentId) return
+    if (newParentId === id || descendants(id).includes(newParentId)) return alert('自分自身や、自分の下にあるノードには付け替えられません')
+    const others = wishes.filter((w) => w.id !== id && !descendants(id).includes(w.id))
+    const pos = placeChild(np, others)
+    const dx = pos.x - node.x; const dy = pos.y - node.y
+    const moved = [id, ...descendants(id)]
+    setWishes((ws) => ws.map((w) => (moved.includes(w.id) ? { ...w, x: w.x + dx, y: w.y + dy, ...(w.id === id ? { parent_id: newParentId } : {}) } : w)))
+    if (np.collapsed) patch(newParentId, { collapsed: false })
+    const now = new Date().toISOString()
+    const results = await Promise.all(moved.map((mid) => {
+      const w = byId[mid]
+      return supabase.from('wishes').update({ x: w.x + dx, y: w.y + dy, ...(mid === id ? { parent_id: newParentId } : {}), updated_at: now }).eq('id', mid)
+    }))
+    const failed = results.find((r) => r.error)
+    if (failed) { alert(failed.error.message); load() }
+    setSelectedId(id)
+  }
+
   const addChild = async (parentId, title) => {
     const parent = byId[parentId]
     const pos = placeChild(parent, wishes)
@@ -301,7 +324,7 @@ function MindMapInner({ ctx }) {
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
         onNodeDragStop={onNodeDragStop}
-        onNodeClick={(_e, n) => setSelectedId(n.id)}
+        onNodeClick={(_e, n) => (moveFrom ? reparent(moveFrom, n.id) : setSelectedId(n.id))}
         onPaneClick={() => setSelectedId(null)}
         nodesConnectable={false}
         elementsSelectable={false}
@@ -329,15 +352,22 @@ function MindMapInner({ ctx }) {
       </div>
 
       {/* 下部：選択中ノードのアクションバー */}
-      {sel && (
+      {moveFrom && byId[moveFrom] && (
+        <div className="absolute inset-x-2 bottom-2 z-10 flex items-center gap-2 rounded-2xl bg-stone-800 p-3 text-sm text-white shadow-lg">
+          <span className="min-w-0 flex-1">「{byId[moveFrom].title}」の新しい親になるノードをタップしてください</span>
+          <button className="shrink-0 rounded-lg bg-white/15 px-3 py-2 text-xs" onClick={() => { setSelectedId(moveFrom); setMoveFrom(null) }}>やめる</button>
+        </div>
+      )}
+      {sel && !moveFrom && (
         <div className="absolute inset-x-2 bottom-2 rounded-2xl bg-white p-2 shadow-lg">
           <p className="truncate px-2 pb-1 text-xs text-stone-500">{sel.title || '（無題）'}</p>
           {(sel.note || attachCounts[sel.id] > 0) && (
             <NodePreview wish={sel} count={attachCounts[sel.id] || 0} onEdit={() => setEditId(sel.id)} />
           )}
-          <div className="grid grid-cols-7 gap-0.5 text-[10px]">
+          <div className="grid grid-cols-4 gap-0.5 text-[11px]">
             <ActionBtn icon="＋" label="子を追加" onClick={() => setAddParentId(sel.id)} />
             <ActionBtn icon="⤒" label="親を追加" disabled={!sel.parent_id} onClick={() => setInsertFor(sel.id)} />
+            <ActionBtn icon="↪" label="親を付替" disabled={!sel.parent_id} onClick={() => { setMoveFrom(sel.id); setSelectedId(null) }} />
             <ActionBtn icon="⇅" label="親と入替" disabled={!sel.parent_id || !byId[sel.parent_id]?.parent_id}
               onClick={() => { if (confirm(`「${sel.title}」と親の「${byId[sel.parent_id].title}」を入れ替えますか？`)) swapWithParent(sel.id) }} />
             <ActionBtn icon="✎" label="編集" onClick={() => setEditId(sel.id)} />
