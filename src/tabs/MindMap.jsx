@@ -114,6 +114,7 @@ function MindMapInner({ ctx }) {
   const [focusId, setFocusId] = useState(null)
   const [editId, setEditId] = useState(null)
   const [addParentId, setAddParentId] = useState(null)
+  const [insertFor, setInsertFor] = useState(null)
   const [nodes, setNodes, onNodesChange] = useNodesState([])
   const { fitView } = useReactFlow()
 
@@ -200,6 +201,42 @@ function MindMapInner({ ctx }) {
   }
 
   const onNodeDragStop = (_e, node) => patch(node.id, { x: node.position.x, y: node.position.y })
+
+  // 選んだノードと親を入れ替える（親の位置・ほかの子は選んだノードへ、選んだノードの子は元の親へ）
+  const swapWithParent = async (id) => {
+    const node = byId[id]; const parent = byId[node.parent_id]
+    if (!parent || !parent.parent_id) return alert('中心ノードとは入れ替えられません')
+    const siblings = (childrenOf[parent.id] || []).filter((c) => c !== id)
+    const kids = childrenOf[id] || []
+    const changes = [
+      [id, { parent_id: parent.parent_id, x: parent.x, y: parent.y, collapsed: false }],
+      [parent.id, { parent_id: id, x: node.x, y: node.y }],
+      ...siblings.map((c) => [c, { parent_id: id }]),
+      ...kids.map((c) => [c, { parent_id: parent.id }]),
+    ]
+    setWishes((ws) => ws.map((w) => { const c = changes.find(([cid]) => cid === w.id); return c ? { ...w, ...c[1] } : w }))
+    const now = new Date().toISOString()
+    // 親子のつながりを一時的に切ってから付け替える（途中で輪にならないように）
+    await supabase.from('wishes').update({ parent_id: parent.parent_id }).eq('id', id)
+    const results = await Promise.all(changes.map(([cid, v]) => supabase.from('wishes').update({ ...v, updated_at: now }).eq('id', cid)))
+    const failed = results.find((r) => r.error)
+    if (failed) { alert(failed.error.message); load() }
+  }
+
+  // 選んだノードと親の間に、新しい親を差し込む
+  const insertParent = async (id, title) => {
+    const node = byId[id]; const parent = byId[node.parent_id]
+    if (!parent) return
+    const pos = { x: (node.x + parent.x) / 2, y: (node.y + parent.y) / 2 }
+    const { data, error } = await supabase.from('wishes').insert({ household_id: hid, parent_id: parent.id, title, ...pos }).select().single()
+    if (error) return alert(error.message)
+    // 子は元の位置から少し外側へずらす
+    const nx = node.x + (node.x - parent.x) * 0.35; const ny = node.y + (node.y - parent.y) * 0.35
+    setWishes((ws) => [...ws.map((w) => (w.id === id ? { ...w, parent_id: data.id, x: nx, y: ny } : w)), data])
+    const { error: e2 } = await supabase.from('wishes').update({ parent_id: data.id, x: nx, y: ny, updated_at: new Date().toISOString() }).eq('id', id)
+    if (e2) { alert(e2.message); load() }
+    setSelectedId(data.id)
+  }
 
   const addChild = async (parentId, title) => {
     const parent = byId[parentId]
@@ -298,8 +335,11 @@ function MindMapInner({ ctx }) {
           {(sel.note || attachCounts[sel.id] > 0) && (
             <NodePreview wish={sel} count={attachCounts[sel.id] || 0} onEdit={() => setEditId(sel.id)} />
           )}
-          <div className="grid grid-cols-5 gap-1 text-[11px]">
+          <div className="grid grid-cols-7 gap-0.5 text-[10px]">
             <ActionBtn icon="＋" label="子を追加" onClick={() => setAddParentId(sel.id)} />
+            <ActionBtn icon="⤒" label="親を追加" disabled={!sel.parent_id} onClick={() => setInsertFor(sel.id)} />
+            <ActionBtn icon="⇅" label="親と入替" disabled={!sel.parent_id || !byId[sel.parent_id]?.parent_id}
+              onClick={() => { if (confirm(`「${sel.title}」と親の「${byId[sel.parent_id].title}」を入れ替えますか？`)) swapWithParent(sel.id) }} />
             <ActionBtn icon="✎" label="編集" onClick={() => setEditId(sel.id)} />
             <ActionBtn
               icon={sel.collapsed ? '▸' : '▾'}
@@ -319,6 +359,10 @@ function MindMapInner({ ctx }) {
         </div>
       )}
 
+      {insertFor && byId[insertFor] && (
+        <InsertParentSheet node={byId[insertFor]} parent={byId[byId[insertFor].parent_id]}
+          onAdd={(t) => { insertParent(insertFor, t); setInsertFor(null) }} onClose={() => setInsertFor(null)} />
+      )}
       {addParentId && (
         <AddSheet parent={byId[addParentId]} onAdd={(t) => addChild(addParentId, t)} onBulk={(txt) => addBulk(addParentId, txt)} onClose={() => setAddParentId(null)} />
       )}
@@ -395,6 +439,22 @@ function NodePreview({ wish, count, onEdit }) {
         </div>
       )}
     </div>
+  )
+}
+
+function InsertParentSheet({ node, parent, onAdd, onClose }) {
+  const [title, setTitle] = useState('')
+  const submit = () => { const t = title.trim(); if (t) onAdd(t) }
+  return (
+    <BottomSheet open title="親を追加" onClose={onClose}>
+      <p className="mb-3 text-xs text-stone-500">「{parent?.title}」と「{node.title}」の間に、新しいノードを入れます。</p>
+      <div className="flex gap-2">
+        <input autoFocus className="min-w-0 flex-1 rounded-lg border border-stone-300 px-3 py-3" placeholder="まとめる言葉（例：水まわり）"
+          value={title} enterKeyHint="done" onChange={(e) => setTitle(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) submit() }} />
+        <button className="min-h-12 rounded-lg bg-moss px-4 font-bold text-white" onClick={submit}>追加</button>
+      </div>
+    </BottomSheet>
   )
 }
 
