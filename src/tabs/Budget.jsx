@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { FURNISH_CATS, FURNISH_SEED, furnishTotals } from './furnishItems'
+import { FURNISH_CATS, FURNISH_SEED, FURNISH_AREAS, guessArea, furnishTotals } from './furnishItems'
 import { useCosts, DocList, PaymentsView, VeView, ChecksView, importCosts, ImportButton, StatusBar } from './Costs'
 import { costSummary, BUCKETS, STATUSES, CHECKS, man as manYen } from '../lib/costs'
 
@@ -485,7 +485,13 @@ function FurnishSection({ list, setList }) {
   const t = furnishTotals(items)
   const edit = (id, patch) => setList(items.map((x) => (x.id === id ? { ...x, ...patch } : x)))
   const remove = (id) => setList(items.filter((x) => x.id !== id))
-  const add = (cat) => setList([...items, { id: newId(), cat, name: '', qty: 1, price: '', on: true, url: '', note: '' }])
+  const add = (cat, area = '') => setList([...items, { id: newId(), cat, name: '', qty: 1, price: '', on: true, url: '', note: '', ...(cat === 'furniture' ? { area } : {}) }])
+  const unset = items.filter((x) => x.cat === 'furniture' && !x.area)
+  const guessable = unset.filter((x) => guessArea(x.name))
+  const autoAssign = () => {
+    if (!confirm(`名前から分かる${guessable.length}品目にエリアを入れます（${guessable.map((x) => `${x.name}→${guessArea(x.name)}`).join('、')}）`)) return
+    setList(items.map((x) => (x.cat === 'furniture' && !x.area && guessArea(x.name) ? { ...x, area: guessArea(x.name) } : x)))
+  }
   const seed = () => setList([...items, ...FURNISH_SEED.filter((s) => !items.some((x) => x.name === s.name)).map((s) => ({ ...s, id: newId(), on: true }))])
   return (
     <section id="furnish" className="scroll-mt-14 space-y-2 rounded-xl bg-white p-3 shadow-sm">
@@ -510,10 +516,17 @@ function FurnishSection({ list, setList }) {
               <span className="font-bold text-stone-700">{c.label}<span className="ml-1 text-[11px] font-normal text-stone-400">{rows.length}品目</span></span>
               <span className="font-bold">{t[c.key] ? fmtMan(t[c.key] / 10000) : '—'}</span>
             </summary>
-            <div className="divide-y divide-stone-100">
-              {rows.map((x) => <FurnishRow key={x.id} x={x} edit={edit} remove={remove} />)}
-            </div>
-            <button type="button" onClick={() => add(c.key)} className="my-1 text-xs font-bold text-moss">＋ 品目を追加</button>
+            {c.key === 'furniture' ? (
+              <AreaGroups rows={rows} edit={edit} remove={remove} add={(area) => add('furniture', area)}
+                guessable={guessable.length} onAuto={autoAssign} />
+            ) : (
+              <>
+                <div className="divide-y divide-stone-100">
+                  {rows.map((x) => <FurnishRow key={x.id} x={x} edit={edit} remove={remove} />)}
+                </div>
+                <button type="button" onClick={() => add(c.key)} className="my-1 text-xs font-bold text-moss">＋ 品目を追加</button>
+              </>
+            )}
           </details>
         )
       })}
@@ -526,7 +539,43 @@ function FurnishSection({ list, setList }) {
   )
 }
 
-function FurnishRow({ x, edit, remove }) {
+// 家具・家電をエリアごとにまとめて表示する
+function AreaGroups({ rows, edit, remove, add, guessable, onAuto }) {
+  const sumOf = (rs) => rs.reduce((t, x) => t + (x.on === false ? 0 : (Number(x.qty) || 0) * (Number(x.price) || 0)), 0)
+  const custom = [...new Set(rows.map((x) => x.area).filter((a) => a && !FURNISH_AREAS.includes(a)))]
+  const areas = [...FURNISH_AREAS, ...custom]
+  const unset = rows.filter((x) => !x.area)
+  return (
+    <div className="space-y-1.5 pb-1">
+      {unset.length > 0 && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50/60 px-2 py-1">
+          <div className="flex items-center justify-between py-1 text-sm">
+            <span className="font-bold text-amber-800">エリア未設定<span className="ml-1 text-[11px] font-normal">{unset.length}品目</span></span>
+            <span className="font-bold">{fmtMan(sumOf(unset) / 10000)}</span>
+          </div>
+          <p className="text-[11px] text-amber-800/80">▼を押して、品目ごとにエリアを選んでください</p>
+          {guessable > 0 && <button type="button" onClick={onAuto} className="my-1 text-xs font-bold text-moss">名前から分かる{guessable}品目を振り分ける</button>}
+          <div className="divide-y divide-stone-100">{unset.map((x) => <FurnishRow key={x.id} x={x} edit={edit} remove={remove} areas={areas} />)}</div>
+        </div>
+      )}
+      {areas.map((a) => {
+        const rs = rows.filter((x) => x.area === a)
+        return (
+          <details key={a} className="rounded-lg bg-stone-50 px-2 py-0.5" open={rs.length > 0}>
+            <summary className="flex cursor-pointer items-center justify-between py-1.5 text-sm">
+              <span className="text-stone-700">{a}<span className="ml-1 text-[11px] text-stone-400">{rs.length ? `${rs.length}品目` : 'なし'}</span></span>
+              <span className="font-bold">{rs.length ? fmtMan(sumOf(rs) / 10000) : '—'}</span>
+            </summary>
+            <div className="divide-y divide-stone-100">{rs.map((x) => <FurnishRow key={x.id} x={x} edit={edit} remove={remove} areas={areas} />)}</div>
+            <button type="button" onClick={() => add(a)} className="my-1 text-xs font-bold text-moss">＋ {a}に追加</button>
+          </details>
+        )
+      })}
+    </div>
+  )
+}
+
+function FurnishRow({ x, edit, remove, areas }) {
   const sub = (Number(x.qty) || 0) * (Number(x.price) || 0)
   const [open, setOpen] = useState(false)
   return (
@@ -545,6 +594,13 @@ function FurnishRow({ x, edit, remove }) {
       </div>
       {open ? (
         <div className="mt-1 space-y-1 pl-6">
+          {areas && (
+            <select value={x.area || ''} onChange={(e) => edit(x.id, { area: e.target.value })}
+              className="w-full rounded border border-stone-200 bg-white px-1.5 py-1 text-xs">
+              <option value="">エリア未設定</option>
+              {areas.map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+          )}
           <input type="url" value={x.url || ''} placeholder="商品ページのURL" onChange={(e) => edit(x.id, { url: e.target.value })}
             className="w-full rounded border border-stone-200 px-1.5 py-1 text-xs" />
           <textarea value={x.note || ''} placeholder="メモ（サイズ・色・相談したことなど）" rows={2} onChange={(e) => edit(x.id, { note: e.target.value })}

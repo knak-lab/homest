@@ -5,7 +5,24 @@ export const FURNISH_CATS = [
   { key: 'diy', label: 'DIY（外構・植栽など）' },
 ]
 
-const F = (name, qty, price, note = '', url = '') => ({ cat: 'furniture', name, qty, price, note, url })
+// 家具・家電のエリア（間取りの場所）
+export const FURNISH_AREAS = ['キッチン', 'ダイニング', '土間', '客間', 'ランドリー・脱衣', '二階リビング', '子供部屋', '寝室', 'デッキ', 'NIDO']
+
+// 名前からはっきり分かるものだけエリアを推測する（分からないものは未設定のまま）
+const AREA_GUESS = [
+  [/冷蔵庫|電子レンジ|オーブン|炊飯|食洗|トースター|ケトル/, 'キッチン'],
+  [/ダイニング/, 'ダイニング'],
+  [/洗濯|乾燥機|脱衣|ランドリー/, 'ランドリー・脱衣'],
+  [/ベッド|マットレス/, '寝室'],
+  [/デッキ|ブランコ/, 'デッキ'],
+  [/薪ストーブ/, '土間'],
+  [/客間/, '客間'],
+  [/子供|子ども/, '子供部屋'],
+  [/NIDO/i, 'NIDO'],
+]
+export const guessArea = (name) => AREA_GUESS.find(([re]) => re.test(name || ''))?.[1] || ''
+
+const F = (name, qty, price, note = '', url = '') => ({ cat: 'furniture', name, qty, price, note, url, area: guessArea(name) })
 const D = (name, qty, price, note = '', url = '') => ({ cat: 'diy', name, qty, price, note, url })
 
 export const FURNISH_SEED = [
