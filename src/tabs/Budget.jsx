@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { FURNISH_CATS, FURNISH_SEED, furnishTotals } from './furnishItems'
+import { useCosts, DocList, PaymentsView, VeView, ChecksView, importCosts, ImportButton, StatusBar } from './Costs'
+import { costSummary, BUCKETS, STATUSES, CHECKS, man as manYen } from '../lib/costs'
 
 // 予算：土地・建物の総額と借入額の試算。お金ちゃんの「家」タブにも埋め込んで同じ画面を表示する
 const M2_PER_TSUBO = 3.305785
@@ -83,8 +85,8 @@ export default function Budget({ ctx, embedded }) {
     if (p.error) return setStatus('error')
     exists.current = Boolean(p.data)
     setPlan(p.data
-      ? { ...EMPTY, ...Object.fromEntries(Object.entries(p.data).map(([k, v]) => [k, v ?? (FIELDS.includes(k) ? '' : v)])), misc_items: p.data.misc_items || {}, furnish_items: p.data.furnish_items || null }
-      : { ...EMPTY, misc_items: {}, furnish_items: null })
+      ? { ...EMPTY, ...Object.fromEntries(Object.entries(p.data).map(([k, v]) => [k, v ?? (FIELDS.includes(k) ? '' : v)])), misc_items: p.data.misc_items || {}, furnish_items: p.data.furnish_items || null, cost_checks: p.data.cost_checks || {} }
+      : { ...EMPTY, misc_items: {}, furnish_items: null, cost_checks: {} })
     setLands(l.data || [])
     setBuilders(b.data || [])
   }, [hid])
@@ -109,16 +111,17 @@ export default function Budget({ ctx, embedded }) {
       const rr = calcPlan(plan)
       if (rr.hasItems) row.misc_cost = rr.miscCost
       row.furnish_items = plan.furnish_items?.length ? plan.furnish_items : null
+      row.cost_checks = plan.cost_checks && Object.keys(plan.cost_checks).length ? plan.cost_checks : null
       let { error } = await supabase.from('house_plans').upsert(row)
       // 諸経費（migration 0008）・贈与（0009）の列がまだ無いデータベースでは、その列だけ外して保存する
       const dropped = []
-      for (const col of ['misc_cost', 'gift', 'misc_items', 'furnish_items']) {
+      for (const col of ['misc_cost', 'gift', 'misc_items', 'furnish_items', 'cost_checks']) {
         if (!error || !String(error.message || '').includes(col)) continue
         delete row[col]
         dropped.push(col)
         ;({ error } = await supabase.from('house_plans').upsert(row))
       }
-      if (!error && dropped.some((c) => (c === 'misc_items' ? rr.hasItems : c === 'furnish_items' ? Boolean(plan.furnish_items?.length) : plan[c] !== '' && plan[c] != null))) {
+      if (!error && dropped.some((c) => (c === 'misc_items' ? rr.hasItems : c === 'furnish_items' ? Boolean(plan.furnish_items?.length) : c === 'cost_checks' ? Boolean(row.cost_checks) : plan[c] !== '' && plan[c] != null))) {
         dirty.current = false; exists.current = true; return setStatus('nomisc')
       }
       dirty.current = false
@@ -142,7 +145,27 @@ export default function Budget({ ctx, embedded }) {
   }
 
   // 埋め込み時：親（お金ちゃん）へ高さと計算結果を伝える。まだ予算がなければ親から初期値を受け取る
-  const result = useMemo(() => (plan ? calcPlan(plan) : null), [plan])
+  const costs = useCosts(hid)
+  const [sub, setSub] = useState('items')
+  const furnishYen = plan ? furnishTotals(plan.furnish_items).all : 0
+  const detail = costs.state === 'ready' && costs.docs.length > 0
+  const summary = useMemo(() => (plan && detail
+    ? costSummary({ docs: costs.docs, items: costs.items, ve: costs.ve, checks: plan.cost_checks, furnishYen })
+    : null), [plan, detail, costs.docs, costs.items, costs.ve, furnishYen])
+  // 明細があるときは明細の合計（採用したVE・CDを反映）を使う。お金ちゃんにも同じ形で渡す
+  const result = useMemo(() => {
+    if (!plan) return null
+    const base = calcPlan(plan)
+    if (!summary) return base
+    const total = summary.withVe / 10000
+    const landPrice = summary.byBucket.land / 10000
+    const buildingPrice = summary.byBucket.building / 10000
+    return {
+      ...base, buildingTsubo: 0, buildingPrice, landPrice, total,
+      miscCost: total - landPrice - buildingPrice, hasItems: true, buildExtra: 0, fromCosts: true,
+      loan: total - base.downPayment,
+    }
+  }, [plan, summary])
   const loaded = plan !== null
   useEffect(() => {
     if (!embedded || !result) return
@@ -187,9 +210,107 @@ export default function Budget({ ctx, embedded }) {
     update({ builder_id: id || null, ...(b && b.tsubo_price != null ? { tsubo_price: b.tsubo_price } : {}) })
   }
 
+  const setChecks = (v) => update({ cost_checks: v })
+  const doImport = (text) => importCosts(hid, text, costs, { checks: plan.cost_checks, setChecks, plan, update })
+  const importBtn = (
+    <ImportButton onFile={doImport} className="rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm text-stone-600">📥 取り込み</ImportButton>
+  )
+  const statusText = (
+    <span className={`text-xs ${status === 'error' || status === 'nomisc' ? 'text-rose-600' : 'text-stone-400'}`}>
+      {status === 'saving' ? '保存中…' : status === 'saved' ? '✓ 保存済み' : status === 'error' ? '保存できませんでした' : status === 'nomisc' ? '一部の欄が保存できません（データベースの更新が必要）' : ''}
+    </span>
+  )
+
+  if (detail) {
+    const sm = summary
+    const openChecks = CHECKS.filter((k) => !k.list && !plan.cost_checks?.[k.key]?.state).length
+    const SUBS = [
+      { id: 'items', label: '明細' },
+      { id: 'pay', label: '支払い' },
+      { id: 've', label: 'VE・CD' },
+      { id: 'checks', label: '抜け漏れ', badge: openChecks },
+      { id: 'funds', label: '資金' },
+    ]
+    return (
+      <div ref={rootRef} className={embedded ? 'p-3' : 'absolute inset-0 overflow-y-auto p-3 pb-24'}>
+        <div className="mx-auto max-w-xl space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-black text-moss">🏡 予算</h2>
+            {statusText}
+          </div>
+
+          <section className="rounded-xl bg-moss p-4 text-white shadow-sm">
+            <p className="text-xs opacity-80">総額{sm.adopted ? '（採用したVE・CDを反映）' : ''}</p>
+            <p className="text-2xl font-black">{manYen(sm.withVe)}</p>
+            <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
+              <div><p className="opacity-80">頭金（自己資金）</p><p className="text-base font-bold">{fmtMan(r.downPayment)}</p></div>
+              <div><p className="opacity-80">借入金</p><p className={`text-base font-bold ${r.loan < 0 ? 'text-rose-200' : ''}`}>{fmtMan(r.loan)}</p></div>
+            </div>
+            <div className="mt-3 space-y-0.5 text-xs">
+              {BUCKETS.map((b) => sm.byBucket[b.key] ? (
+                <div key={b.key} className="flex justify-between"><span className="opacity-80">{b.label}</span><span>{manYen(sm.byBucket[b.key])}</span></div>
+              ) : null)}
+              {sm.adopted !== 0 && <div className="flex justify-between"><span className="opacity-80">VE・CD（採用）</span><span>{sm.adopted < 0 ? '−' : '+'}{manYen(Math.abs(sm.adopted))}</span></div>}
+            </div>
+            <div className="mt-3"><StatusBar byStatus={sm.byStatus} total={sm.total} /></div>
+            <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]">
+              {STATUSES.map((s) => sm.byStatus[s.key] ? (
+                <span key={s.key}><span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: s.bar }} />{s.short} {manYen(sm.byStatus[s.key])}</span>
+              ) : null)}
+            </div>
+            {sm.byStatus.budget > 0 && <p className="mt-1 text-[11px] opacity-80">「仮」は予算として仮置きの金額。見積が出たら置き換えましょう</p>}
+          </section>
+
+          <div className="sticky top-0 z-10 -mx-1 flex gap-1 overflow-x-auto bg-paper/95 px-1 py-1 backdrop-blur">
+            {SUBS.map((t) => (
+              <button key={t.id} onClick={() => setSub(t.id)}
+                className={`relative shrink-0 rounded-full px-3.5 py-1.5 text-sm ${sub === t.id ? 'bg-ink font-bold text-white' : 'bg-white text-stone-600 shadow-sm'}`}>
+                {t.label}
+                {t.badge ? <span className="ml-1 rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white">{t.badge}</span> : null}
+              </button>
+            ))}
+          </div>
+
+          {sub === 'items' && <DocList hid={hid} c={costs} checks={plan.cost_checks} furnishYen={furnishYen} importButton={importBtn} />}
+          {sub === 'pay' && <PaymentsView hid={hid} c={costs} />}
+          {sub === 've' && <VeView hid={hid} c={costs} summary={sm} />}
+          {sub === 'checks' && <ChecksView checks={plan.cost_checks} setChecks={setChecks} furnishYen={furnishYen} />}
+          {sub === 'funds' && (
+            <>
+              <section className="space-y-2 rounded-xl bg-white p-3 shadow-sm">
+                <h3 className="text-sm font-bold">💰 資金</h3>
+                <Row label="総額"><span className="font-bold">{fmtMan(r.total)}</span></Row>
+                <NumRow label="頭金（自己資金）" unit="万円" value={plan.down_payment} onChange={(v) => update({ down_payment: v })} />
+                <NumRow label="うち贈与" unit="万円" value={plan.gift} onChange={(v) => update({ gift: v })} />
+                <p className="text-[11px] text-stone-400">
+                  親などから受け取る住宅取得資金。非課税の特例（省エネ等住宅は1,000万円まで）は期限・入居時期の条件があり、翌年に贈与税の申告が必要です。税理士に確認を
+                </p>
+                {r.gift > 0 && <Row label="頭金のうち自分の預金から"><span className="font-bold">{fmtMan(r.ownCash)}</span></Row>}
+                <Row label="借入金（総額−頭金）"><span className={`font-bold ${r.loan < 0 ? 'text-rose-600' : ''}`}>{fmtMan(r.loan)}</span></Row>
+              </section>
+              <FurnishSection list={plan.furnish_items} setList={setFurnish} />
+            </>
+          )}
+          <p className="text-center text-[11px] text-stone-400">homest とお金ちゃんの「家」タブで同じ内容を表示しています</p>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div ref={rootRef} className={embedded ? 'p-3' : 'absolute inset-0 overflow-y-auto p-3 pb-24'}>
       <div className="mx-auto max-w-xl space-y-3">
+        {costs.state === 'missing' ? (
+          <section className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800">
+            見積の明細で管理するには、データベースの更新（supabase/migrations/0012_costs.sql）を Supabase の SQL Editor で一度実行してください
+          </section>
+        ) : costs.state === 'ready' && (
+          <section className="space-y-2 rounded-xl border border-moss/40 bg-white p-3 shadow-sm">
+            <p className="text-sm font-bold">🧾 見積の明細で管理する</p>
+            <p className="text-[11px] text-stone-500">見積書を入れると、下の坪単価の試算の代わりに明細の合計が総額になります（お金ちゃんにも反映）</p>
+            <DocList hid={hid} c={costs} checks={plan.cost_checks} furnishYen={0} importButton={importBtn} />
+          </section>
+        )}
         <div className="flex items-center justify-between">
           <h2 className="text-base font-black text-moss">🏡 予算</h2>
           <span className={`text-xs ${status === 'error' || status === 'nomisc' ? 'text-rose-600' : 'text-stone-400'}`}>

@@ -5,7 +5,7 @@ import { linkKind } from '../lib/linkKind'
 import PhotoViewer from './PhotoViewer'
 
 // 要望・土地・建物などに共通で使う「リンク・画像」の添付欄
-export default function Attachments({ householdId, targetType, targetId, readOnly = false, onChange }) {
+export default function Attachments({ householdId, targetType, targetId, readOnly = false, onChange, allowFiles = false }) {
   const [items, setItems] = useState([])
   const [urls, setUrls] = useState({})
   const [linkUrl, setLinkUrl] = useState('')
@@ -23,7 +23,7 @@ export default function Attachments({ householdId, targetType, targetId, readOnl
       .order('created_at')
     if (error) return alert(error.message)
     setItems(data)
-    const paths = data.filter((a) => a.kind === 'image').map((a) => a.storage_path)
+    const paths = data.filter((a) => a.kind === 'image' || a.kind === 'file').map((a) => a.storage_path)
     if (paths.length) {
       const { data: signed } = await supabase.storage.from('attachments').createSignedUrls(paths, 3600)
       const map = {}
@@ -56,6 +56,19 @@ export default function Attachments({ householdId, targetType, targetId, readOnl
     setBusy(true)
     try {
       for (const file of files) {
+        // PDFなどの書類はそのまま保存する（写真だけ縮小）
+        if (allowFiles && !file.type.startsWith('image/')) {
+          const ext = (file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '')
+          const path = `${householdId}/${crypto.randomUUID()}.${ext}`
+          const up = await supabase.storage.from('attachments').upload(path, file, { contentType: file.type || 'application/octet-stream' })
+          if (up.error) throw up.error
+          const { error } = await supabase.from('attachments').insert({
+            household_id: householdId, target_type: targetType, target_id: targetId,
+            kind: 'file', storage_path: path, caption: caption.trim() || file.name,
+          })
+          if (error) throw error
+          continue
+        }
         const small = await imageCompression(file, { maxWidthOrHeight: 1600, initialQuality: 0.8, fileType: 'image/jpeg', useWebWorker: true })
         const path = `${householdId}/${crypto.randomUUID()}.jpg`
         const up = await supabase.storage.from('attachments').upload(path, small, { contentType: 'image/jpeg' })
@@ -68,7 +81,7 @@ export default function Attachments({ householdId, targetType, targetId, readOnl
       }
       setCaption('')
     } catch (e) {
-      alert('画像の追加に失敗しました：' + e.message)
+      alert((allowFiles ? 'ファイル' : '画像') + 'の追加に失敗しました：' + e.message)
     } finally {
       setBusy(false)
       if (fileRef.current) fileRef.current.value = ''
@@ -88,6 +101,7 @@ export default function Attachments({ householdId, targetType, targetId, readOnl
 
   const images = items.filter((a) => a.kind === 'image')
   const links = items.filter((a) => a.kind === 'link')
+  const files = items.filter((a) => a.kind === 'file')
 
   return (
     <div className="space-y-3">
@@ -105,6 +119,21 @@ export default function Attachments({ householdId, targetType, targetId, readOnl
             </div>
           ))}
         </div>
+      )}
+
+      {files.length > 0 && (
+        <ul className="space-y-1.5">
+          {files.map((a) => (
+            <li key={a.id} className="flex items-center gap-2 rounded-lg bg-stone-100 px-3 py-2">
+              <a href={urls[a.storage_path]} target="_blank" rel="noreferrer" className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+                <span className="text-lg">📄</span>
+                <span className="min-w-0 flex-1 truncate font-bold">{a.caption || 'ファイル'}</span>
+                <span className="shrink-0 text-[11px] text-stone-500">開く</span>
+              </a>
+              {!readOnly && <button className="px-2 text-stone-400" onClick={() => remove(a)}>✕</button>}
+            </li>
+          ))}
+        </ul>
       )}
 
       {links.length > 0 && (
@@ -149,11 +178,11 @@ export default function Attachments({ householdId, targetType, targetId, readOnl
               リンク追加
             </button>
           </div>
-          <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => addImages(e.target.files)} />
+          <input ref={fileRef} type="file" accept={allowFiles ? 'image/*,application/pdf' : 'image/*'} multiple hidden onChange={(e) => addImages(e.target.files)} />
           <button disabled={busy} className="min-h-11 w-full rounded-lg border border-dashed border-stone-400 text-sm disabled:opacity-40" onClick={() => fileRef.current?.click()}>
-            {busy ? 'アップロード中…' : '＋ 画像を追加（写真・スクショ）'}
+            {busy ? 'アップロード中…' : allowFiles ? '＋ PDF・写真を追加' : '＋ 画像を追加（写真・スクショ）'}
           </button>
-          <p className="text-[11px] leading-relaxed text-stone-400">🎬 動画は、Googleフォトで見学ごとに共有アルバムを作り、「共有」→「リンクを作成」で出たURLを上に貼ってください。</p>
+          {!allowFiles && <p className="text-[11px] leading-relaxed text-stone-400">🎬 動画は、Googleフォトで見学ごとに共有アルバムを作り、「共有」→「リンクを作成」で出たURLを上に貼ってください。</p>}
         </div>
       )}
 
