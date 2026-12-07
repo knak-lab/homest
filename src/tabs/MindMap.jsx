@@ -8,6 +8,7 @@ import { NODE_COLORS } from '../lib/constants'
 import BottomSheet from '../components/BottomSheet'
 import Attachments from '../components/Attachments'
 import { linkKind } from '../lib/linkKind'
+import PhotoViewer from '../components/PhotoViewer'
 
 // ───────── 子ノードの自動配置（360°放射状） ─────────
 const angDist = (a, b) => { const d = Math.abs(a - b) % (2 * Math.PI); return d > Math.PI ? 2 * Math.PI - d : d }
@@ -492,7 +493,7 @@ function MindMapInner({ ctx }) {
         <div className="absolute inset-x-2 bottom-2 rounded-2xl bg-white p-2 shadow-lg">
           <p className="truncate px-2 pb-1 text-xs text-stone-500">{sel.title || '（無題）'}</p>
           {(sel.note || attachCounts[sel.id] > 0) && (
-            <NodePreview wish={sel} count={attachCounts[sel.id] || 0} onEdit={() => setEditId(sel.id)} />
+            <NodePreview wish={sel} count={attachCounts[sel.id] || 0} onEdit={() => setEditId(sel.id)} onChanged={() => setAttachCounts((c) => ({ ...c, [sel.id]: Math.max(0, (c[sel.id] || 1) - 1) }))} />
           )}
           <div className="grid grid-cols-4 gap-0.5 text-[11px]">
             <ActionBtn icon="＋" label="子を追加" onClick={() => setAddParentId(sel.id)} />
@@ -541,15 +542,14 @@ function MindMapInner({ ctx }) {
 }
 
 // 選択中ノードのメモ・画像・リンクをちらっと見せる
-function NodePreview({ wish, count, onEdit }) {
+function NodePreview({ wish, count, onEdit, onChanged }) {
   const [items, setItems] = useState([])
   const [urls, setUrls] = useState({})
-  const [big, setBig] = useState(null)
+  const [big, setBig] = useState(null) // 開いている写真の番号
 
   useEffect(() => {
     let alive = true
-    setItems([]); setUrls({})
-    if (!count) return
+    if (!count) { setItems([]); setUrls({}); return }
     ;(async () => {
       const { data } = await supabase.from('attachments').select('*').eq('target_type', 'wish').eq('target_id', wish.id).order('created_at')
       if (!alive || !data) return
@@ -562,9 +562,18 @@ function NodePreview({ wish, count, onEdit }) {
     })()
     return () => { alive = false }
   }, [wish.id, count])
+  useEffect(() => { setItems([]); setUrls({}); setBig(null) }, [wish.id])
 
   const images = items.filter((a) => a.kind === 'image')
   const links = items.filter((a) => a.kind === 'link')
+  const removeImage = async (a) => {
+    if (!confirm('この写真を削除しますか？')) return
+    const { error } = await supabase.from('attachments').delete().eq('id', a.id)
+    if (error) return alert(error.message)
+    if (a.storage_path) await supabase.storage.from('attachments').remove([a.storage_path])
+    setItems((xs) => xs.filter((x) => x.id !== a.id))
+    onChanged?.()
+  }
   const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, '') } catch { return u } }
 
   return (
@@ -577,7 +586,7 @@ function NodePreview({ wish, count, onEdit }) {
       {images.length > 0 && (
         <div className="flex gap-1.5 overflow-x-auto">
           {images.map((a) => (
-            <button key={a.id} className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-stone-100" onClick={() => setBig(a)}>
+            <button key={a.id} className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-stone-100" onClick={() => setBig(images.indexOf(a))}>
               {urls[a.storage_path] && <img src={urls[a.storage_path]} alt={a.caption} className="h-full w-full object-cover" />}
             </button>
           ))}
@@ -592,11 +601,8 @@ function NodePreview({ wish, count, onEdit }) {
           ))}
         </div>
       )}
-      {big && (
-        <div className="fixed inset-0 z-[60] flex flex-col bg-black/90" onClick={() => setBig(null)}>
-          <div className="flex justify-between p-3 text-sm text-white"><span>{big.caption}</span><button>閉じる</button></div>
-          <img src={urls[big.storage_path]} alt="" className="m-auto max-h-[85vh] max-w-full object-contain" />
-        </div>
+      {big !== null && (
+        <PhotoViewer images={images} urls={urls} startIndex={big} onClose={() => setBig(null)} onDelete={removeImage} />
       )}
     </div>
   )

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import imageCompression from 'browser-image-compression'
 import { supabase } from '../lib/supabase'
 import { linkKind } from '../lib/linkKind'
+import PhotoViewer from './PhotoViewer'
 
 // 要望・土地・建物などに共通で使う「リンク・画像」の添付欄
 export default function Attachments({ householdId, targetType, targetId, readOnly = false, onChange }) {
@@ -76,10 +77,13 @@ export default function Attachments({ householdId, targetType, targetId, readOnl
   }
 
   const remove = async (a) => {
-    if (!confirm('この添付を削除しますか？')) return
+    if (!confirm(a.kind === 'image' ? 'この写真を削除しますか？' : 'この添付を削除しますか？')) return false
+    const { error } = await supabase.from('attachments').delete().eq('id', a.id)
+    if (error) { alert(error.message); return false }
     if (a.storage_path) await supabase.storage.from('attachments').remove([a.storage_path])
-    await supabase.from('attachments').delete().eq('id', a.id)
-    done()
+    setItems((xs) => xs.filter((x) => x.id !== a.id))
+    onChange?.()
+    return true
   }
 
   const images = items.filter((a) => a.kind === 'image')
@@ -91,9 +95,12 @@ export default function Attachments({ householdId, targetType, targetId, readOnl
         <div className="grid grid-cols-3 gap-2">
           {images.map((a) => (
             <div key={a.id} className="relative">
-              <button className="block aspect-square w-full overflow-hidden rounded-lg bg-stone-100" onClick={() => setPreview(a)}>
+              <button className="block aspect-square w-full overflow-hidden rounded-lg bg-stone-100" onClick={() => setPreview(images.indexOf(a))}>
                 {urls[a.storage_path] && <img src={urls[a.storage_path]} alt={a.caption} className="h-full w-full object-cover" />}
               </button>
+              {!readOnly && (
+                <button aria-label="写真を削除" className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/55 text-xs text-white" onClick={() => remove(a)}>✕</button>
+              )}
               {a.caption && <p className="mt-0.5 truncate text-[11px] text-stone-500">{a.caption}</p>}
             </div>
           ))}
@@ -150,19 +157,8 @@ export default function Attachments({ householdId, targetType, targetId, readOnl
         </div>
       )}
 
-      {preview && (
-        <div className="fixed inset-0 z-[60] flex flex-col bg-black/90" onClick={() => setPreview(null)}>
-          <div className="flex justify-between p-3 text-white">
-            <span className="text-sm">{preview.caption}</span>
-            <div className="flex gap-4">
-              {!readOnly && (
-                <button onClick={(e) => { e.stopPropagation(); setPreview(null); remove(preview) }}>削除</button>
-              )}
-              <button>閉じる</button>
-            </div>
-          </div>
-          <img src={urls[preview.storage_path]} alt="" className="m-auto max-h-[85vh] max-w-full object-contain" />
-        </div>
+      {preview !== null && (
+        <PhotoViewer images={images} urls={urls} startIndex={preview} onClose={() => setPreview(null)} onDelete={readOnly ? undefined : remove} />
       )}
     </div>
   )
