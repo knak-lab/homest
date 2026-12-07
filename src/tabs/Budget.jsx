@@ -271,7 +271,17 @@ export default function Budget({ ctx, embedded }) {
             ))}
           </div>
 
-          {sub === 'items' && <DocList hid={hid} c={costs} checks={plan.cost_checks} furnishYen={furnishYen} importButton={importBtn} />}
+          {sub === 'items' && (
+            <DocList hid={hid} c={costs} checks={plan.cost_checks} furnishYen={furnishYen} importButton={importBtn}
+              furnishBy={FURNISH_CATS.map((fc) => ({ label: fc.label.replace(/（.*）/, ''), yen: furnishTotals(plan.furnish_items)[fc.key] || 0 }))}
+              onGo={(to, anchor) => {
+                setSub(to)
+                setTimeout(() => {
+                  const el = anchor ? document.getElementById(anchor) : rootRef.current
+                  el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                }, 50)
+              }} />
+          )}
           {sub === 'pay' && <PaymentsView hid={hid} c={costs} />}
           {sub === 've' && <VeView hid={hid} c={costs} summary={sm} />}
           {sub === 'checks' && <ChecksView checks={plan.cost_checks} setChecks={setChecks} furnishYen={furnishYen} />}
@@ -478,7 +488,7 @@ function FurnishSection({ list, setList }) {
   const add = (cat) => setList([...items, { id: newId(), cat, name: '', qty: 1, price: '', on: true, url: '', note: '' }])
   const seed = () => setList([...items, ...FURNISH_SEED.filter((s) => !items.some((x) => x.name === s.name)).map((s) => ({ ...s, id: newId(), on: true }))])
   return (
-    <section className="space-y-2 rounded-xl bg-white p-3 shadow-sm">
+    <section id="furnish" className="scroll-mt-14 space-y-2 rounded-xl bg-white p-3 shadow-sm">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-bold">🛋️ 家具・家電とDIYの品目</h3>
         <span className="text-sm font-bold">{t.all ? fmtMan(t.all / 10000) : '—'}</span>
@@ -498,7 +508,7 @@ function FurnishSection({ list, setList }) {
           <details key={c.key} className="rounded-lg border border-stone-200 px-2 py-1" open>
             <summary className="flex cursor-pointer items-center justify-between py-1 text-sm">
               <span className="font-bold text-stone-700">{c.label}<span className="ml-1 text-[11px] font-normal text-stone-400">{rows.length}品目</span></span>
-              <span className="font-bold">{t[c.key] ? yen(t[c.key]) : '—'}</span>
+              <span className="font-bold">{t[c.key] ? fmtMan(t[c.key] / 10000) : '—'}</span>
             </summary>
             <div className="divide-y divide-stone-100">
               {rows.map((x) => <FurnishRow key={x.id} x={x} edit={edit} remove={remove} />)}

@@ -92,7 +92,7 @@ export function StatusBar({ byStatus, total }) {
 }
 
 // ───────── 明細（見積書の一覧） ─────────
-export function DocList({ hid, c, checks, furnishYen, importButton }) {
+export function DocList({ hid, c, checks, furnishYen, furnishBy, importButton, onGo }) {
   const [openDoc, setOpenDoc] = useState(null)
   const [newDoc, setNewDoc] = useState(false)
   const doc = c.docs.find((d) => d.id === openDoc)
@@ -111,12 +111,28 @@ export function DocList({ hid, c, checks, furnishYen, importButton }) {
       })}
       {(checkAdded.length > 0 || furnishYen > 0) && (
         <div className="rounded-xl border border-dashed border-rose-300 bg-white p-3 text-sm">
-          <p className="mb-1 text-xs font-bold text-rose-600">見積なしの見込み（仮置き）</p>
+          <div className="mb-1 flex items-center justify-between">
+            <p className="text-xs font-bold text-rose-600">見積なしの見込み（仮置き）</p>
+            <p className="text-base font-black">{man(furnishYen + checkAdded.reduce((t, k) => t + Number(checks[k.key].amount), 0))}</p>
+          </div>
+          {furnishYen > 0 && (
+            <button onClick={() => onGo?.('funds', 'furnish')} className="flex w-full items-center justify-between rounded-lg py-1.5 text-left active:bg-stone-50">
+              <span className="min-w-0">
+                <span className="block text-stone-700">家具・家電とDIY（品目リスト）</span>
+                <span className="block text-[11px] text-stone-400">
+                  {(furnishBy || []).filter((x) => x.yen).map((x) => `${x.label} ${man(x.yen)}`).join(' ・ ')}
+                </span>
+              </span>
+              <span className="flex shrink-0 items-center gap-1 font-bold">{man(furnishYen)}<span className="text-stone-300">›</span></span>
+            </button>
+          )}
           {checkAdded.map((k) => (
-            <div key={k.key} className="flex justify-between py-0.5"><span className="text-stone-600">{k.label}</span><span>{yen(checks[k.key].amount)}</span></div>
+            <button key={k.key} onClick={() => onGo?.('checks')} className="flex w-full items-center justify-between rounded-lg py-1.5 text-left active:bg-stone-50">
+              <span className="text-stone-700">{k.label}<span className="ml-1 text-[11px] text-stone-400">抜け漏れで入力</span></span>
+              <span className="flex shrink-0 items-center gap-1 font-bold">{man(checks[k.key].amount)}<span className="text-stone-300">›</span></span>
+            </button>
           ))}
-          {furnishYen > 0 && <div className="flex justify-between py-0.5"><span className="text-stone-600">家具・家電とDIY（品目リスト）</span><span>{yen(furnishYen)}</span></div>}
-          <p className="mt-1 text-[11px] text-stone-400">「抜け漏れ」と「資金」の品目リストで変えられます</p>
+          <p className="mt-1 text-[11px] text-stone-400">タップすると、品目リスト（資金）や抜け漏れチェックで中身を見て編集できます</p>
         </div>
       )}
       <div className="flex gap-2 pt-1">
