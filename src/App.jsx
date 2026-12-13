@@ -95,7 +95,7 @@ export default function App() {
         {tab === 'land' && <Lands ctx={ctx} />}
         {tab === 'builder' && <Builders ctx={ctx} />}
         {tab === 'budget' && <Budget ctx={ctx} />}
-        {tab === 'schedule' && <Schedule />}
+        {tab === 'schedule' && <Schedule ctx={ctx} />}
       </main>
 
       <nav className="grid grid-cols-6 border-t border-stone-200 bg-white safe-bottom">

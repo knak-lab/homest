@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getAuthState, subscribeAuth, renderSignInButton, AUTH_MESSAGES } from '../lib/googleAuth'
 import { loadFamilyProjects, hasTaskmaniaToken, applyOps, TASKMANIA_APP_URL } from '../lib/taskmania'
 import BottomSheet from '../components/BottomSheet'
+import { ScheduleImportButton, ScheduleImportSheet } from '../components/ScheduleImport'
 
 const todayStr = () => {
   const d = new Date()
@@ -13,7 +14,8 @@ const wd = (s) => WEEK[new Date(`${s}T00:00:00`).getDay()]
 
 // タスクマニアの「家族」タブの「家づくり」プロジェクトを、ロードマップとサブタスクで見る
 // （サブタスクの完了・追加・日付変更はここからでき、タスクマニアに保存される。削除はタスクマニア本体で）
-export default function Schedule() {
+export default function Schedule({ ctx }) {
+  const [importData, setImportData] = useState(null)
   const [auth, setAuth] = useState(getAuthState())
   const [projects, setProjects] = useState(null)
   const [error, setError] = useState('')
@@ -42,9 +44,11 @@ export default function Schedule() {
     setSaving(true); setError('')
     try {
       setProjects(await applyOps(ops))
+      return true
     } catch (e) {
       setError(`保存できませんでした：${e.message || e}`)
       load()
+      return false
     } finally {
       setSaving(false)
     }
@@ -103,7 +107,8 @@ export default function Schedule() {
         <span className="font-bold text-stone-600">🏠 家づくり</span>
         <span className="text-stone-400">完了 {counts.done}/{counts.total}</span>
         {saving && <span className="text-amber-700">保存中…</span>}
-        <button className="ml-auto rounded-lg bg-white px-2 py-1.5" onClick={load} disabled={loading}>{loading ? '更新中…' : '↻ 更新'}</button>
+        {pj && <span className="ml-auto"><ScheduleImportButton onFile={setImportData} /></span>}
+        <button className={`${pj ? '' : 'ml-auto '}rounded-lg bg-white px-2 py-1.5`} onClick={load} disabled={loading}>{loading ? '更新中…' : '↻ 更新'}</button>
         <a className="rounded-lg bg-stone-800 px-2 py-1.5 text-white" href={TASKMANIA_APP_URL} target="_blank" rel="noreferrer">タスクマニア ↗</a>
       </div>
 
@@ -119,6 +124,7 @@ export default function Schedule() {
               setOpenIds((o) => (o.includes(id) ? o : [...o, id]))
               setTimeout(() => document.getElementById(`task-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
             }} />
+            <ScheduleImportSheet data={importData} pj={pj} hid={ctx?.household?.id} mutate={mutate} onClose={() => setImportData(null)} />
             <SubtaskList tasks={tasks} today={today} openIds={openIds} setOpenIds={setOpenIds} showDone={showDone} setShowDone={setShowDone} mutate={mutate} patchSub={patchSub} />
           </>
         )}
@@ -220,7 +226,12 @@ function Roadmap({ tasks, today, openIds, onSelect }) {
                       textShadow: '0 0 2px rgba(0,0,0,.35)',
                       filter: on ? 'brightness(1.15) saturate(1.2)' : 'none',
                     }}>
-                    <span className="truncate">{on ? '▾ ' : ''}{t.name}</span>
+                    {/* 節目（日付のあるサブタスク）を点で */}
+                    {(t.subtasks || []).filter((sb) => sb.scheduledDate && sb.scheduledDate >= s && sb.scheduledDate <= e).map((sb) => (
+                      <span key={sb.id} className={`pointer-events-none absolute top-0.5 h-1.5 w-1.5 -translate-x-1/2 rounded-full ${sb.done ? 'bg-white/50' : 'bg-white'}`}
+                        style={{ left: x(sb.scheduledDate) - left }} />
+                    ))}
+                    <span className="relative truncate">{on ? '▾ ' : ''}{t.name}</span>
                   </button>
                 )
               })}
