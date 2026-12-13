@@ -159,6 +159,8 @@ const dnum = (s) => new Date(`${s}T00:00:00`).getTime() / 864e5
 const addMonth = (y, m, n) => { const d = new Date(y, m - 1 + n, 1); return [d.getFullYear(), d.getMonth() + 1] }
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 const LANE_H = 30
+// 矢羽根の名前（11px太字）に必要な幅の目安
+const labelW = (name) => [...(name || '')].reduce((w, ch) => w + (ch.charCodeAt(0) < 128 ? 7 : 12), 0) + 26
 const MONTH_W = 84
 
 // ───── ロードマップ：タスクマニアと同じく、PJを1行にしてタスクを矢羽根で並べる ─────
@@ -179,11 +181,17 @@ function Roadmap({ tasks, today, openIds, onSelect }) {
   const todayX = x(today)
 
   // 重なるタスクは段（レーン）を分ける
+  // 名前が矢羽根に入りきらないときは、矢羽根の右に名前を出す。
+  // 矢羽根か名前が見た目で重なるものは、下の段に分ける（その分ロードマップを高くする）
   const laneEnds = []
   const bars = [...dated].sort((a, b) => a.s.localeCompare(b.s)).map((it) => {
-    let lane = laneEnds.findIndex((e) => e < it.s)
-    if (lane === -1) { lane = laneEnds.length; laneEnds.push(it.e) } else laneEnds[lane] = it.e
-    return { ...it, lane }
+    const left = x(it.s); const w = Math.max(26, x(it.e, true) - left)
+    const lw = labelW(it.t.name)
+    const outside = lw > w
+    const right = left + w + (outside ? lw - 20 : 0)
+    let lane = laneEnds.findIndex((r) => r <= left + 8) // 矢羽根の先(9px)が次の矢羽根に食い込むのは許す
+    if (lane === -1) { lane = laneEnds.length; laneEnds.push(right) } else laneEnds[lane] = right
+    return { ...it, lane, left, w, outside }
   })
   const lanes = Math.max(1, laneEnds.length)
   const undatedCount = tasks.length - dated.length
@@ -211,13 +219,13 @@ function Roadmap({ tasks, today, openIds, onSelect }) {
             </div>
             <div className="relative" style={{ height: lanes * LANE_H + 10 }}>
               {months.map((_, i) => <div key={i} className="absolute top-0 bottom-0 border-r border-stone-100" style={{ left: (i + 1) * MONTH_W - 1 }} />)}
-              {bars.map(({ t, s, e, lane }) => {
+              {bars.map(({ t, s, e, lane, left, w, outside }) => {
                 const st = statusOf(t, today)
-                const left = x(s); const w = Math.max(26, x(e, true) - left)
                 const pct = pctOf(t)
                 const on = openIds.includes(t.id)
                 return (
-                  <button key={t.id} onClick={() => onSelect(t.id)}
+                  <div key={t.id}>
+                  <button onClick={() => onSelect(t.id)}
                     className="absolute flex items-center overflow-hidden pr-3 pl-3 text-left text-[11px] font-bold text-white"
                     style={{
                       left, width: w, top: 5 + lane * LANE_H, height: LANE_H - 4,
@@ -231,8 +239,15 @@ function Roadmap({ tasks, today, openIds, onSelect }) {
                       <span key={sb.id} className={`pointer-events-none absolute top-0.5 h-1.5 w-1.5 -translate-x-1/2 rounded-full ${sb.done ? 'bg-white/50' : 'bg-white'}`}
                         style={{ left: x(sb.scheduledDate) - left }} />
                     ))}
-                    <span className="relative truncate">{on ? '▾ ' : ''}{t.name}</span>
+                    {!outside && <span className="relative truncate">{on ? '▾ ' : ''}{t.name}</span>}
                   </button>
+                  {outside && (
+                    <button onClick={() => onSelect(t.id)} className="absolute flex items-center whitespace-nowrap text-[11px] font-bold"
+                      style={{ left: left + w + 2, top: 5 + lane * LANE_H, height: LANE_H - 4, color: st.color }}>
+                      {on ? '▾ ' : ''}{t.name}
+                    </button>
+                  )}
+                  </div>
                 )
               })}
               {todayX >= 0 && todayX <= W && (
