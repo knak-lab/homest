@@ -159,10 +159,7 @@ const dnum = (s) => new Date(`${s}T00:00:00`).getTime() / 864e5
 const addMonth = (y, m, n) => { const d = new Date(y, m - 1 + n, 1); return [d.getFullYear(), d.getMonth() + 1] }
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 const LANE_H = 30
-const MIN_MONTH_W = 84
-const MAX_MONTH_W = 420
-// 矢羽根の名前（11px太字）がおさまる幅の目安
-const labelW = (name) => [...(name || '')].reduce((w, ch) => w + (ch.charCodeAt(0) < 128 ? 7 : 12), 0) + 30
+const MONTH_W = 84
 
 // ───── ロードマップ：タスクマニアと同じく、PJを1行にしてタスクを矢羽根で並べる ─────
 // 表示範囲は「最初のタスク（か今日）の月」から「すべてのタスクが終わる月」まで
@@ -177,11 +174,6 @@ function Roadmap({ tasks, today, openIds, onSelect }) {
   const start = dnum(`${months[0][0]}-${String(months[0][1]).padStart(2, '0')}-01`)
   const [ey, em] = addMonth(y1, m1, 1)
   const end = dnum(`${ey}-${String(em).padStart(2, '0')}-01`)
-  // 短いタスクの名前が切れないように、いちばん窮屈なタスクに合わせて1か月の幅を広げる
-  const MONTH_W = Math.min(MAX_MONTH_W, Math.max(MIN_MONTH_W, ...dated.map((it) => {
-    const days = dnum(it.e) - dnum(it.s) + 1
-    return Math.ceil((labelW(it.t.name) / days) * 30.44)
-  })))
   const W = MONTH_W * span
   const x = (sd, endOfDay = false) => ((dnum(sd) + (endOfDay ? 1 : 0) - start) / (end - start)) * W
   const todayX = x(today)
