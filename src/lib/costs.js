@@ -60,6 +60,11 @@ export const CHECKS = [
   { key: 'disposal', label: '粗大ごみ・不用品の処分', bucket: 'living', hint: '' },
 ]
 
+// 合計に使う見積書か（建物のパターンで「合計に使う」を外したものは除く）
+export const inTotal = (d) => d.in_total !== false
+// パターンの呼び名
+export const patternLabel = (d) => d.pattern_name || d.vendor || '（名前なし）'
+
 const n = (v) => (v === '' || v == null || Number.isNaN(Number(v)) ? 0 : Number(v))
 
 // 明細1行の金額（見積書の表記のまま。税抜の見積書なら税抜）
@@ -85,7 +90,7 @@ export function costSummary({ docs, items, ve, checks, furnishYen }) {
   const byBucket = Object.fromEntries(BUCKETS.map((b) => [b.key, 0]))
   const byStatus = Object.fromEntries(STATUSES.map((s) => [s.key, 0]))
   let total = 0
-  for (const d of docs) {
+  for (const d of docs.filter(inTotal)) {
     const t = docTotals(d, items)
     total += t.total
     // 区分・状態ごとは1行ずつ税込にして配る（端数は見積書の区分・状態へ）

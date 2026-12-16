@@ -4,7 +4,7 @@ import BottomSheet from '../components/BottomSheet'
 import Attachments from '../components/Attachments'
 import {
   BUCKETS, STATUSES, SOURCES, VE_STATUSES, CHECKS, TAX,
-  bucketLabel, statusOf, sourceOf, veStatusOf, lineAmount, docTotals, yen, man, manSigned,
+  bucketLabel, statusOf, sourceOf, veStatusOf, lineAmount, docTotals, yen, man, manSigned, inTotal, patternLabel,
 } from '../lib/costs'
 
 // ───────── データの読み書き ─────────
@@ -31,7 +31,12 @@ export function useCosts(hid) {
 
 const run = async (q) => {
   const { error } = await q
-  if (error) { alert(error.message); return false }
+  if (error) {
+    alert(/in_total|pattern_name/.test(error.message)
+      ? 'データベースの更新（supabase/migrations/0013_cost_patterns.sql）を SQL Editor で一度実行してください'
+      : error.message)
+    return false
+  }
   return true
 }
 
@@ -102,6 +107,9 @@ export function DocList({ hid, c, checks, furnishYen, furnishBy, importButton, o
       {BUCKETS.map((b) => {
         const docs = c.docs.filter((d) => d.bucket === b.key)
         if (!docs.length) return null
+        if (b.key === 'building') {
+          return <BuildingPatterns key={b.key} hid={hid} c={c} docs={docs} color={b.color} onOpen={setOpenDoc} />
+        }
         return (
           <div key={b.key} className="space-y-2">
             <p className="px-1 pt-1 text-xs font-bold" style={{ color: b.color }}>{b.label}</p>
@@ -145,6 +153,117 @@ export function DocList({ hid, c, checks, furnishYen, furnishBy, importButton, o
   )
 }
 
+// 建物：見積のパターンをタブで切り替え。＋で新しく作る（空から／ほかのタブをコピー）。合計に使うものにチェック
+function BuildingPatterns({ hid, c, docs, color, onOpen }) {
+  const [sel, setSel] = useState(null)
+  const [adding, setAdding] = useState(false)
+  const cur = docs.find((d) => d.id === sel) || docs.find(inTotal) || docs[0]
+  const setUse = async (d, on) => {
+    let others = []
+    if (on) {
+      const checked = docs.filter((x) => x.id !== d.id && inTotal(x))
+      if (checked.length && confirm(`${checked.map((x) => `「${patternLabel(x)}」`).join('')}を合計から外して、「${patternLabel(d)}」に切り替えますか？\n（キャンセルすると、両方とも合計に入れます）`)) others = checked
+    }
+    if (!(await run(supabase.from('cost_docs').update({ in_total: on }).eq('id', d.id)))) return
+    for (const x of others) await run(supabase.from('cost_docs').update({ in_total: false }).eq('id', x.id))
+    c.reload()
+  }
+  const used = docs.filter(inTotal)
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between px-1 pt-1">
+        <p className="text-xs font-bold" style={{ color }}>建物</p>
+        <p className="text-[11px] text-stone-500">{used.length ? `合計に使用：${used.map(patternLabel).join('・')}` : '合計に使うパターンがありません'}</p>
+      </div>
+      <div className="-mx-1 flex items-end gap-1 overflow-x-auto px-1">
+        {docs.map((d) => {
+          const on = cur?.id === d.id
+          return (
+            <button key={d.id} onClick={() => setSel(d.id)}
+              className={`flex max-w-[11rem] shrink-0 items-center gap-1 rounded-t-lg border border-b-0 px-3 py-1.5 text-xs ${on ? 'border-stone-200 bg-white font-bold text-ink' : 'border-transparent bg-stone-100 text-stone-500'}`}>
+              {inTotal(d) && <span className="text-moss">✓</span>}
+              <span className="truncate">{patternLabel(d)}</span>
+            </button>
+          )
+        })}
+        <button onClick={() => setAdding(true)} aria-label="パターンを追加"
+          className="shrink-0 rounded-t-lg bg-moss px-3 py-1.5 text-sm font-bold text-white">＋</button>
+      </div>
+      {cur && (
+        <div className="-mt-2 space-y-2 rounded-b-xl rounded-tr-xl border border-stone-200 bg-white p-2">
+          <label className="flex items-center gap-2 px-1 py-1 text-sm">
+            <input type="checkbox" className="h-5 w-5 accent-[#3f6212]" checked={inTotal(cur)} onChange={(e) => setUse(cur, e.target.checked)} />
+            このパターンを合計金額に使う
+          </label>
+          <DocCard d={cur} c={c} onOpen={() => onOpen(cur.id)} />
+        </div>
+      )}
+      <PatternAdd hid={hid} c={c} docs={docs} open={adding} onClose={(id) => { setAdding(false); if (id) setSel(id) }} />
+    </div>
+  )
+}
+
+// 新しいパターン：空から、またはほかのパターンをコピーして
+function PatternAdd({ hid, c, docs, open, onClose }) {
+  const [from, setFrom] = useState('')
+  const [name, setName] = useState('')
+  const [withPay, setWithPay] = useState(true)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { if (open) { setFrom(docs[0]?.id || ''); setName(''); setWithPay(true) } }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!open) return null
+  const src = docs.find((d) => d.id === from)
+  const create = async () => {
+    setBusy(true)
+    try {
+      const sort = Math.max(0, ...c.docs.map((d) => d.sort || 0)) + 1
+      const head = src
+        ? { vendor: src.vendor, title: src.title, issued_on: src.issued_on, tax_mode: src.tax_mode, status: src.status, note: src.note }
+        : { vendor: '', title: '', issued_on: null, tax_mode: 'excl', status: 'rough', note: '' }
+      const { data, error } = await supabase.from('cost_docs').insert({
+        ...head, household_id: hid, bucket: 'building', sort, in_total: false,
+        pattern_name: name.trim() || (src ? `${patternLabel(src)}のコピー` : `パターン${docs.length + 1}`),
+      }).select('id').single()
+      if (error) {
+        alert(/in_total|pattern_name/.test(error.message) ? 'データベースの更新（supabase/migrations/0013_cost_patterns.sql）を SQL Editor で一度実行してください' : error.message)
+        return
+      }
+      if (src) {
+        const rows = c.items.filter((i) => i.doc_id === src.id).map(({ id, created_at, ...i }) => ({ ...i, doc_id: data.id })) // eslint-disable-line no-unused-vars
+        if (rows.length && !(await run(supabase.from('cost_items').insert(rows)))) return
+        if (withPay) {
+          const ps = c.payments.filter((p) => p.doc_id === src.id).map(({ id, created_at, ...p }) => ({ ...p, doc_id: data.id, paid: false, paid_on: null })) // eslint-disable-line no-unused-vars
+          if (ps.length && !(await run(supabase.from('cost_payments').insert(ps)))) return
+        }
+      }
+      await c.reload()
+      onClose(data.id)
+    } finally { setBusy(false) }
+  }
+  return (
+    <BottomSheet open title="建物のパターンを追加" onClose={() => onClose()}>
+      <div className="space-y-3">
+        <Field label="作り方">
+          <select className="w-full rounded-lg border border-stone-300 bg-white px-2 py-2 text-sm" value={from} onChange={(e) => setFrom(e.target.value)}>
+            {docs.map((d) => <option key={d.id} value={d.id}>「{patternLabel(d)}」をコピーして作る</option>)}
+            <option value="">空の見積書から作る</option>
+          </select>
+        </Field>
+        <Field label="パターン名" hint="タブに表示されます（例：薪ストーブなし、別メーカー）">
+          <Text value={name} onChange={(e) => setName(e.target.value)} placeholder={src ? `${patternLabel(src)}のコピー` : `パターン${docs.length + 1}`} />
+        </Field>
+        {src && (
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" className="h-5 w-5" checked={withPay} onChange={(e) => setWithPay(e.target.checked)} />
+            支払い予定もコピーする
+          </label>
+        )}
+        <p className="text-[11px] text-stone-500">新しいパターンは「合計に使わない」状態で作ります。明細を直してから、タブの上のチェックで切り替えてください。</p>
+        <button disabled={busy} className="w-full rounded-xl bg-moss py-3 font-bold text-white disabled:opacity-50" onClick={create}>{busy ? '作成中…' : '作成'}</button>
+      </div>
+    </BottomSheet>
+  )
+}
+
 function DocCard({ d, c, onOpen }) {
   const t = docTotals(d, c.items)
   const rows = c.items.filter((i) => i.doc_id === d.id)
@@ -166,6 +285,7 @@ function DocCard({ d, c, onOpen }) {
       </div>
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500">
         <StatusChip k={d.status} />
+        {!inTotal(d) && <span className="rounded bg-stone-200 px-1 text-[10px] font-bold text-stone-600">合計外</span>}
         <span>{t.count}行</span>
         {tentative.length > 0 && d.status !== 'budget' && <span className="text-rose-600">仮置き {tentative.length}行・{man(tentYen)}</span>}
         {pays.length > 0 && <span>支払い {pays.length}回{paid ? `（済 ${man(paid)}）` : ''}</span>}
@@ -352,6 +472,7 @@ function DocForm({ hid, c, doc, open, onClose }) {
   const set = (p) => setF((x) => ({ ...x, ...p }))
   const save = async () => {
     const row = { vendor: f.vendor.trim(), title: f.title.trim(), issued_on: f.issued_on || null, tax_mode: f.tax_mode, bucket: f.bucket, status: f.status, note: f.note, updated_at: new Date().toISOString() }
+    if ((f.pattern_name || '') !== (doc?.pattern_name || '')) row.pattern_name = (f.pattern_name || '').trim()
     if (doc) {
       if (await run(supabase.from('cost_docs').update(row).eq('id', doc.id))) { await c.reload(); onClose() }
       return
@@ -373,6 +494,9 @@ function DocForm({ hid, c, doc, open, onClose }) {
   return (
     <BottomSheet open title={doc ? '見積書を編集' : '見積書を追加'} onClose={() => onClose()}>
       <div className="space-y-3">
+        {f.bucket === 'building' && (
+          <Field label="パターン名" hint="建物のタブに表示されます。空なら業者名"><Text value={f.pattern_name || ''} onChange={(e) => set({ pattern_name: e.target.value })} /></Field>
+        )}
         <Field label="業者名"><Text value={f.vendor} onChange={(e) => set({ vendor: e.target.value })} placeholder="例：住環テクノ" /></Field>
         <Field label="書類名・工事名"><Text value={f.title} onChange={(e) => set({ title: e.target.value })} placeholder="例：外構工事 御見積書" /></Field>
         <Field label="発行日"><input type="date" className="w-full rounded-lg border border-stone-300 px-2 py-1.5 text-base" value={f.issued_on || ''} onChange={(e) => set({ issued_on: e.target.value })} /></Field>
@@ -461,12 +585,14 @@ function PayForm({ hid, c, pay, docId, onClose }) {
 export function PaymentsView({ hid, c }) {
   const [pay, setPay] = useState(null)
   const vendorOf = (id) => c.docs.find((d) => d.id === id)?.vendor || ''
-  const pays = [...c.payments].sort(byDue)
+  const outIds = new Set(c.docs.filter((d) => !inTotal(d)).map((d) => d.id))
+  const outCount = c.payments.filter((p) => outIds.has(p.doc_id)).length
+  const pays = c.payments.filter((p) => !outIds.has(p.doc_id)).sort(byDue)
   const sum = (f) => pays.filter(f).reduce((s, p) => s + Number(p.amount || 0), 0)
   const all = sum(() => true)
   const paid = sum((p) => p.paid)
   // 支払い予定が無い・足りない見積書
-  const gaps = c.docs.map((d) => {
+  const gaps = c.docs.filter(inTotal).map((d) => {
     const t = docTotals(d, c.items).total
     const ps = c.payments.filter((p) => p.doc_id === d.id).reduce((s, p) => s + Number(p.amount || 0), 0)
     return { d, t, left: t - ps }
@@ -528,6 +654,7 @@ export function PaymentsView({ hid, c }) {
         </section>
       )}
       <button className="w-full rounded-xl border border-moss bg-white py-2.5 text-sm font-bold text-moss" onClick={() => setPay({ _new: true })}>＋ 支払い予定を追加</button>
+      {outCount > 0 && <p className="px-1 text-[11px] text-stone-400">合計に使わない建物パターンの支払い予定 {outCount}件は含めていません</p>}
       <PayForm hid={hid} c={c} pay={pay} docId={null} onClose={() => setPay(null)} />
     </div>
   )
