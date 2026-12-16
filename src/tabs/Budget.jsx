@@ -163,6 +163,8 @@ export default function Budget({ ctx, embedded }) {
     return {
       ...base, buildingTsubo: 0, buildingPrice, landPrice, total,
       miscCost: total - landPrice - buildingPrice, hasItems: true, buildExtra: 0, fromCosts: true,
+      // 暮らしの準備（家具・家電・引越しなど）。諸経費に含めたまま、別にも渡す（お金ちゃんは購入の年の一時的な出費として扱う）
+      livingCost: summary.byBucket.living / 10000,
       loan: total - base.downPayment,
     }
   }, [plan, summary])
