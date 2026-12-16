@@ -60,6 +60,9 @@ export const CHECKS = [
   { key: 'disposal', label: '粗大ごみ・不用品の処分', bucket: 'living', hint: '' },
 ]
 
+// 採用している行か（チェックを外した行は集計から除く）
+export const isAdopted = (it) => it.adopted !== false
+
 // 合計に使う見積書か（建物のパターンで「合計に使う」を外したものは除く）
 export const inTotal = (d) => d.in_total !== false
 // パターンの呼び名
@@ -78,7 +81,7 @@ export const lineTaxed = (it, doc) => {
 
 // 見積書の合計（税抜の見積書は、課税分の合計に消費税（1円未満切り捨て）を足す）
 export function docTotals(doc, items) {
-  const rows = items.filter((i) => i.doc_id === doc.id)
+  const rows = items.filter((i) => i.doc_id === doc.id && isAdopted(i))
   const taxable = rows.filter((i) => i.taxable !== false).reduce((t, i) => t + lineAmount(i), 0)
   const free = rows.filter((i) => i.taxable === false).reduce((t, i) => t + lineAmount(i), 0)
   const tax = doc.tax_mode === 'excl' ? Math.floor(taxable * TAX) : 0
@@ -95,7 +98,7 @@ export function costSummary({ docs, items, ve, checks, furnishYen }) {
     total += t.total
     // 区分・状態ごとは1行ずつ税込にして配る（端数は見積書の区分・状態へ）
     let spread = 0
-    for (const it of items.filter((i) => i.doc_id === d.id)) {
+    for (const it of items.filter((i) => i.doc_id === d.id && isAdopted(i))) {
       const v = lineTaxed(it, d)
       spread += v
       byBucket[it.bucket || d.bucket] += v

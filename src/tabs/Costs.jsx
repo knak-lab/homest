@@ -4,7 +4,7 @@ import BottomSheet from '../components/BottomSheet'
 import Attachments from '../components/Attachments'
 import {
   BUCKETS, STATUSES, SOURCES, VE_STATUSES, CHECKS, TAX,
-  bucketLabel, statusOf, sourceOf, veStatusOf, lineAmount, docTotals, yen, man, manSigned, inTotal, patternLabel,
+  bucketLabel, statusOf, sourceOf, veStatusOf, lineAmount, docTotals, yen, man, manSigned, inTotal, patternLabel, isAdopted as adopted,
 } from '../lib/costs'
 
 // ───────── データの読み書き ─────────
@@ -34,7 +34,9 @@ const run = async (q) => {
   if (error) {
     alert(/in_total|pattern_name/.test(error.message)
       ? 'データベースの更新（supabase/migrations/0013_cost_patterns.sql）を SQL Editor で一度実行してください'
-      : error.message)
+      : /adopted/.test(error.message)
+        ? 'データベースの更新（supabase/migrations/0014_cost_item_adopted.sql）を SQL Editor で一度実行してください'
+        : error.message)
     return false
   }
   return true
@@ -267,7 +269,8 @@ function PatternAdd({ hid, c, docs, open, onClose }) {
 function DocCard({ d, c, onOpen }) {
   const t = docTotals(d, c.items)
   const rows = c.items.filter((i) => i.doc_id === d.id)
-  const tentative = rows.filter((i) => (i.status || d.status) === 'budget')
+  const tentative = rows.filter((i) => adopted(i) && (i.status || d.status) === 'budget')
+  const off = rows.filter((i) => !adopted(i)).length
   const tentYen = tentative.reduce((s, i) => s + (d.tax_mode === 'excl' && i.taxable !== false ? lineAmount(i) * (1 + TAX) : lineAmount(i)), 0)
   const pays = c.payments.filter((p) => p.doc_id === d.id)
   const paid = pays.filter((p) => p.paid).reduce((s, p) => s + Number(p.amount || 0), 0)
@@ -288,6 +291,7 @@ function DocCard({ d, c, onOpen }) {
         {!inTotal(d) && <span className="rounded bg-stone-200 px-1 text-[10px] font-bold text-stone-600">合計外</span>}
         <span>{t.count}行</span>
         {tentative.length > 0 && d.status !== 'budget' && <span className="text-rose-600">仮置き {tentative.length}行・{man(tentYen)}</span>}
+        {off > 0 && <span className="text-stone-400">不採用 {off}行</span>}
         {pays.length > 0 && <span>支払い {pays.length}回{paid ? `（済 ${man(paid)}）` : ''}</span>}
         {c.attach[d.id] > 0 && <span>📎{c.attach[d.id]}</span>}
       </div>
@@ -333,14 +337,14 @@ function DocSheet({ hid, c, doc, onClose }) {
 
         {sections.map((s) => {
           const rs = rows.filter((i) => i.section === s)
-          const sub = rs.reduce((a, i) => a + lineAmount(i), 0)
+          const sub = rs.filter(adopted).reduce((a, i) => a + lineAmount(i), 0)
           return (
             <div key={s} className="rounded-xl border border-stone-200">
               <div className="flex items-center justify-between border-b border-stone-100 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-600">
                 <span>{s || '（見出しなし）'}</span><span>{yen(sub)}</span>
               </div>
               <ul className="divide-y divide-stone-100">
-                {rs.map((i) => <ItemRow key={i.id} i={i} doc={doc} onOpen={() => setItem(i)} />)}
+                {rs.map((i) => <ItemRow key={i.id} i={i} doc={doc} c={c} onOpen={() => setItem(i)} />)}
               </ul>
               <button className="px-3 py-1.5 text-xs font-bold text-moss" onClick={() => setItem({ _new: true, section: s })}>＋ 行を追加</button>
             </div>
@@ -376,12 +380,24 @@ const Line = ({ label, v, bold }) => (
   <div className={`flex justify-between py-0.5 ${bold ? 'font-bold' : 'text-stone-600'}`}><span>{label}</span><span>{v}</span></div>
 )
 
-function ItemRow({ i, doc, onOpen }) {
+function ItemRow({ i, doc, c, onOpen }) {
   const a = lineAmount(i)
   const st = i.status || doc.status
+  const on = adopted(i)
+  const [busy, setBusy] = useState(false)
+  // 採用チェック：外すと集計から除く（行は残る）
+  const toggle = async (e) => {
+    const v = e.target.checked
+    setBusy(true)
+    if (await run(supabase.from('cost_items').update({ adopted: v }).eq('id', i.id))) await c.reload()
+    setBusy(false)
+  }
   return (
-    <li>
-      <button onClick={onOpen} className="flex w-full items-start gap-2 px-3 py-2 text-left active:bg-stone-50">
+    <li className={`flex items-start ${on ? '' : 'bg-stone-50'}`}>
+      <label className="flex shrink-0 cursor-pointer items-center py-2 pr-1 pl-3" aria-label="採用">
+        <input type="checkbox" className="h-5 w-5 accent-[#3f6212]" checked={on} disabled={busy} onChange={toggle} />
+      </label>
+      <button onClick={onOpen} className={`flex min-w-0 flex-1 items-start gap-2 py-2 pr-3 pl-1 text-left active:bg-stone-50 ${on ? '' : 'opacity-45'}`}>
         <div className="min-w-0 flex-1">
           <p className={`text-sm ${a < 0 ? 'text-rose-600' : ''}`}>{i.name || '（名称なし）'}</p>
           <p className="text-[11px] text-stone-400">
@@ -392,8 +408,8 @@ function ItemRow({ i, doc, onOpen }) {
           {i.note && <p className="text-[11px] text-stone-500">{i.note}</p>}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-0.5">
-          <span className={`text-sm font-bold ${a < 0 ? 'text-rose-600' : ''}`}>{yen(a)}</span>
-          {st !== doc.status && <StatusChip k={st} small />}
+          <span className={`text-sm font-bold ${a < 0 ? 'text-rose-600' : ''} ${on ? '' : 'line-through'}`}>{yen(a)}</span>
+          {!on ? <span className="text-[10px] text-stone-500">不採用</span> : st !== doc.status && <StatusChip k={st} small />}
         </div>
       </button>
     </li>
