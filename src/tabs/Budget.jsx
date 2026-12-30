@@ -214,8 +214,27 @@ export default function Budget({ ctx, embedded }) {
 
   const setChecks = (v) => update({ cost_checks: v })
   const doImport = (text) => importCosts(hid, text, costs, { checks: plan.cost_checks, setChecks, plan, update })
+  // 予算の中身をファイルに書き出す（Claudeに見せて突き合わせる用。見積・明細・支払い・VE・抜け漏れ・品目・集計）
+  const exportAll = () => {
+    const data = {
+      format: 'homest-costs-export', exported_at: new Date().toISOString(),
+      summary: summary && { ...summary, total_man: summary.total / 10000, withVe_man: summary.withVe / 10000 },
+      funds: { down_payment_man: plan.down_payment, gift_man: plan.gift, loan_man: result?.loan },
+      docs: costs.docs, items: costs.items, payments: costs.payments, ve: costs.ve,
+      checks: plan.cost_checks, furnish_items: plan.furnish_items,
+    }
+    const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url; a.download = `homest-予算-${new Date().toISOString().slice(0, 10)}.json`
+    document.body.appendChild(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
   const importBtn = (
-    <ImportButton onFile={doImport} className="rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm text-stone-600">📥 取り込み</ImportButton>
+    <span className="flex gap-2">
+      <ImportButton onFile={doImport} className="rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm text-stone-600">📥 取り込み</ImportButton>
+      {costs.docs.length > 0 && <button type="button" onClick={exportAll} className="rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm text-stone-600">📤 書き出し</button>}
+    </span>
   )
   const statusText = (
     <span className={`text-xs ${status === 'error' || status === 'nomisc' ? 'text-rose-600' : 'text-stone-400'}`}>
