@@ -24,7 +24,9 @@ const TABS = [
 export default function App() {
   const [session, setSession] = useState(undefined)
   const [ctx, setCtx] = useState(undefined) // { household, members, me }
-  const [tab, setTab] = useState('mindmap')
+  // 最後に開いていたタブから開く
+  const [tab, setTabRaw] = useState(() => { try { const t = localStorage.getItem('homest.tab'); return TABS.some((x) => x.id === t) ? t : 'mindmap' } catch { return 'mindmap' } })
+  const setTab = (v) => { setTabRaw(v); try { localStorage.setItem('homest.tab', v) } catch { /* 保存できなくても動く */ } }
   const [settings, setSettings] = useState(false)
 
   useEffect(() => {

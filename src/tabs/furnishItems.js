@@ -60,12 +60,19 @@ export const FURNISH_SEED = [
 ]
 
 // on が false の品目は合計に入れない
+// DIYの詳細見積の1行の金額
+export const partTotal = (pt) => (Number(pt.qty) || 0) * (Number(pt.price) || 0)
+// 品目の金額：詳細見積（parts）があればその合計（外した行は除く）、なければ 単価×数量
+export const itemTotal = (x) => (x.parts?.length
+  ? x.parts.filter((pt) => pt.on !== false).reduce((t, pt) => t + partTotal(pt), 0)
+  : (Number(x.qty) || 0) * (Number(x.price) || 0))
+
 export function furnishTotals(list) {
   const t = { all: 0 }
   FURNISH_CATS.forEach((c) => { t[c.key] = 0 })
   ;(list || []).forEach((x) => {
     if (x.on === false) return
-    const v = (Number(x.qty) || 0) * (Number(x.price) || 0)
+    const v = itemTotal(x)
     t[x.cat] = (t[x.cat] || 0) + v
     t.all += v
   })

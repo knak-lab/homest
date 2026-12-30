@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { FURNISH_CATS, FURNISH_SEED, FURNISH_AREAS, guessArea, furnishTotals } from './furnishItems'
+import { FURNISH_CATS, FURNISH_SEED, FURNISH_AREAS, guessArea, furnishTotals, itemTotal } from './furnishItems'
+import DiyView from './DiyView'
 import { useCosts, DocList, PaymentsView, VeView, ChecksView, importCosts, ImportButton, StatusBar } from './Costs'
 import { costSummary, BUCKETS, STATUSES, CHECKS, man as manYen } from '../lib/costs'
 
@@ -146,7 +147,9 @@ export default function Budget({ ctx, embedded }) {
 
   // 埋め込み時：親（お金ちゃん）へ高さと計算結果を伝える。まだ予算がなければ親から初期値を受け取る
   const costs = useCosts(hid)
-  const [sub, setSub] = useState('items')
+  // 予算の中のタブは、最後に開いていたものから
+  const [sub, setSubRaw] = useState(() => { try { return localStorage.getItem('homest.budgetSub') || 'items' } catch { return 'items' } })
+  const setSub = (v) => { setSubRaw(v); try { localStorage.setItem('homest.budgetSub', v) } catch { /* 保存できなくても動く */ } }
   const furnishYen = plan ? furnishTotals(plan.furnish_items).all : 0
   const detail = costs.state === 'ready' && costs.docs.length > 0
   const summary = useMemo(() => (plan && detail
@@ -250,6 +253,7 @@ export default function Budget({ ctx, embedded }) {
       { id: 'pay', label: '支払い' },
       { id: 've', label: 'VE・CD' },
       { id: 'checks', label: '抜け漏れ', badge: openChecks },
+      { id: 'diy', label: 'DIY' },
       { id: 'funds', label: '資金' },
     ]
     return (
@@ -306,6 +310,7 @@ export default function Budget({ ctx, embedded }) {
           {sub === 'pay' && <PaymentsView hid={hid} c={costs} />}
           {sub === 've' && <VeView hid={hid} c={costs} summary={sm} />}
           {sub === 'checks' && <ChecksView checks={plan.cost_checks} setChecks={setChecks} furnishYen={furnishYen} />}
+          {sub === 'diy' && <DiyView list={plan.furnish_items} setList={setFurnish} onOpenList={() => { setSub('funds'); setTimeout(() => document.getElementById('furnish')?.scrollIntoView({ behavior: 'smooth' }), 50) }} />}
           {sub === 'funds' && (
             <>
               <section className="space-y-2 rounded-xl bg-white p-3 shadow-sm">
@@ -657,7 +662,8 @@ function AreaGroups({ rows, edit, remove, add, guessable, onAuto }) {
 }
 
 function FurnishRow({ x, edit, remove, areas }) {
-  const sub = (Number(x.qty) || 0) * (Number(x.price) || 0)
+  const sub = itemTotal(x)
+  const detailed = x.parts?.length > 0
   const [open, setOpen] = useState(false)
   return (
     <div className={`py-1.5 ${x.on ? '' : 'opacity-50'}`}>
@@ -668,9 +674,15 @@ function FurnishRow({ x, edit, remove, areas }) {
         <button type="button" onClick={() => setOpen(!open)} className="shrink-0 px-1 text-xs text-stone-400">{open ? '▲' : '▼'}</button>
       </div>
       <div className="mt-1 flex items-center justify-end gap-1 pl-6 text-xs text-stone-500">
-        <YenInput value={x.price} onChange={(v) => edit(x.id, { price: v })} className="w-24" />
-        <span>円 ×</span>
-        <YenInput value={x.qty} onChange={(v) => edit(x.id, { qty: v })} className="w-12" />
+        {detailed ? (
+          <span className="mr-auto text-[11px] text-moss">🔨 DIYタブの詳細見積 {x.parts.length}行から</span>
+        ) : (
+          <>
+            <YenInput value={x.price} onChange={(v) => edit(x.id, { price: v })} className="w-24" />
+            <span>円 ×</span>
+            <YenInput value={x.qty} onChange={(v) => edit(x.id, { qty: v })} className="w-12" />
+          </>
+        )}
         <span className="w-24 text-right font-bold text-ink">{sub ? yen(sub) : '—'}</span>
       </div>
       {open ? (
