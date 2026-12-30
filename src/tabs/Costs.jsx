@@ -827,21 +827,33 @@ export async function importCosts(hid, json, c, { checks, setChecks, plan, updat
   const itemN = d.docs.reduce((s, x) => s + (x.items?.length || 0), 0)
   const dup = d.docs.filter((x) => c.docs.some((y) => y.vendor === x.vendor && y.title === x.title))
   if (!confirm(`見積書 ${d.docs.length}件・明細 ${itemN}行・支払い ${d.docs.reduce((s, x) => s + (x.payments?.length || 0), 0)}件・VE/CD ${d.ve?.length || 0}件を追加します。${dup.length ? `\n\n※同じ業者・書類名がすでに${dup.length}件あります。二重に入ります` : ''}`)) return
+  // 建物のパターンとして入れ、ほかのパターンを合計から外す（exclusive）
+  const switchOff = []
+  for (const doc of d.docs.filter((x) => x.exclusive && x.pattern_name)) {
+    const others = c.docs.filter((y) => y.bucket === (doc.bucket || 'building') && inTotal(y))
+    if (others.length && confirm(`「${doc.pattern_name}」を合計に使い、${others.map((y) => `「${patternLabel(y)}」`).join('')}を合計から外しますか？\n（キャンセルすると両方とも合計に入ります。タブのチェックであとから切り替えられます）`)) switchOff.push(...others)
+  }
   let sort = Math.max(0, ...c.docs.map((x) => x.sort || 0))
   const ids = []
   for (const doc of d.docs) {
     const { items = [], payments = [], ...head } = doc
-    const { data, error } = await supabase.from('cost_docs').insert({
+    const row = {
       household_id: hid, vendor: head.vendor || '', title: head.title || '', issued_on: head.issued_on || null,
       tax_mode: head.tax_mode || 'incl', bucket: head.bucket || 'fees', status: head.status || 'estimate', note: head.note || '', sort: ++sort,
-    }).select('id').single()
-    if (error) return alert(error.message)
+    }
+    if (head.pattern_name) row.pattern_name = head.pattern_name
+    if (head.in_total === false) row.in_total = false
+    const { data, error } = await supabase.from('cost_docs').insert(row).select('id').single()
+    if (error) {
+      return alert(/in_total|pattern_name/.test(error.message) ? 'データベースの更新（supabase/migrations/0013_cost_patterns.sql）を SQL Editor で一度実行してください' : error.message)
+    }
     ids.push(data.id)
     if (items.length) {
       const rows = items.map((it, i) => ({
         household_id: hid, doc_id: data.id, section: it.section || '', name: it.name || '', spec: it.spec || '',
         qty: it.qty ?? null, unit: it.unit || '', unit_price: it.unit_price ?? null, amount: it.amount ?? null,
         taxable: it.taxable !== false, status: it.status || null, bucket: it.bucket || null, note: it.note || '', sort: i + 1,
+        ...(it.adopted === false ? { adopted: false } : {}),
       }))
       const r = await supabase.from('cost_items').insert(rows)
       if (r.error) return alert(r.error.message)
@@ -854,6 +866,7 @@ export async function importCosts(hid, json, c, { checks, setChecks, plan, updat
       if (r.error) return alert(r.error.message)
     }
   }
+  for (const y of switchOff) await supabase.from('cost_docs').update({ in_total: false }).eq('id', y.id)
   if (d.ve?.length) {
     const r = await supabase.from('cost_ve').insert(d.ve.map((v, i) => ({
       household_id: hid, doc_id: v.doc != null ? ids[v.doc] || null : null, title: v.title || '', delta: v.delta ?? null,
