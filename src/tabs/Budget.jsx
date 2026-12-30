@@ -311,12 +311,7 @@ export default function Budget({ ctx, embedded }) {
               <section className="space-y-2 rounded-xl bg-white p-3 shadow-sm">
                 <h3 className="text-sm font-bold">💰 資金</h3>
                 <Row label="総額"><span className="font-bold">{fmtMan(r.total)}</span></Row>
-                <NumRow label="頭金（自己資金）" unit="万円" value={plan.down_payment} onChange={(v) => update({ down_payment: v })} />
-                <NumRow label="うち贈与" unit="万円" value={plan.gift} onChange={(v) => update({ gift: v })} />
-                <p className="text-[11px] text-stone-400">
-                  親などから受け取る住宅取得資金。非課税の特例（省エネ等住宅は1,000万円まで）は期限・入居時期の条件があり、翌年に贈与税の申告が必要です。税理士に確認を
-                </p>
-                {r.gift > 0 && <Row label="頭金のうち自分の預金から"><span className="font-bold">{fmtMan(r.ownCash)}</span></Row>}
+                <FundSources plan={plan} update={update} />
                 <Row label="借入金（総額−頭金）"><span className={`font-bold ${r.loan < 0 ? 'text-rose-600' : ''}`}>{fmtMan(r.loan)}</span></Row>
               </section>
               <FurnishSection list={plan.furnish_items} setList={setFurnish} />
@@ -459,6 +454,71 @@ function Row({ label, children }) {
 }
 
 // 3桁区切りで表示する数値入力
+// 頭金（自己資金）の内訳。合計を頭金に、「住宅贈与」の分を贈与として使う。内訳は cost_checks.__funds に保存
+const FUNDS_KEY = '__funds'
+const fid = () => Math.random().toString(36).slice(2, 10)
+function FundSources({ plan, update }) {
+  const saved = plan.cost_checks?.[FUNDS_KEY]
+  const n = (v) => (v === '' || v == null ? 0 : Number(v) || 0)
+  // まだ内訳がなければ、今の頭金・贈与から作る
+  const rows = saved?.length ? saved : [
+    { id: fid(), label: '自分の預金から', amount: n(plan.down_payment) - n(plan.gift) || '', kind: 'own' },
+    { id: fid(), label: '住宅贈与', amount: plan.gift ?? '', kind: 'gift' },
+    { id: fid(), label: 'お祝い（上尾）', amount: '', kind: 'other' },
+    { id: fid(), label: 'お祝い（奈良）', amount: '', kind: 'other' },
+  ]
+  const save = (next) => {
+    const total = next.reduce((t, x) => t + n(x.amount), 0)
+    const gift = next.filter((x) => x.kind === 'gift').reduce((t, x) => t + n(x.amount), 0)
+    update({ cost_checks: { ...(plan.cost_checks || {}), [FUNDS_KEY]: next }, down_payment: total, gift })
+  }
+  const edit = (id, patch) => save(rows.map((x) => (x.id === id ? { ...x, ...patch } : x)))
+  const total = rows.reduce((t, x) => t + n(x.amount), 0)
+  return (
+    <div className="rounded-lg bg-stone-50 p-2">
+      <div className="flex min-h-9 items-center justify-between text-sm">
+        <span className="font-bold text-stone-700">頭金（自己資金）</span>
+        <span className="font-bold">{fmtMan(total)}</span>
+      </div>
+      <p className="mb-1 text-[11px] text-stone-400">下の合計です</p>
+      {rows.map((x) => (
+        <div key={x.id} className="flex items-center gap-1.5 py-1 text-sm">
+          <input type="text" value={x.label} onChange={(e) => edit(x.id, { label: e.target.value })}
+            className="min-w-0 flex-1 rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-sm" />
+          <MiniNum value={x.amount} onChange={(v) => edit(x.id, { amount: v })} />
+          <span className="text-xs text-stone-500">万円</span>
+          <button type="button" aria-label="削除" className="px-1 text-stone-400"
+            onClick={() => { if (confirm(`「${x.label}」を消しますか？`)) save(rows.filter((y) => y.id !== x.id)) }}>✕</button>
+        </div>
+      ))}
+      <button type="button" className="mt-1 text-xs font-bold text-moss"
+        onClick={() => save([...rows, { id: fid(), label: '', amount: '', kind: 'other' }])}>＋ 内訳を追加</button>
+      {rows.some((x) => x.kind === 'gift' && n(x.amount) > 0) && (
+        <p className="mt-1 text-[11px] text-stone-400">
+          「住宅贈与」は親などから受け取る住宅取得資金。非課税の特例（省エネ等住宅は1,000万円まで）は期限・入居時期の条件があり、翌年に贈与税の申告が必要です。お祝いも金額によっては贈与税の対象になります。税理士に確認を
+        </p>
+      )}
+    </div>
+  )
+}
+function MiniNum({ value, onChange }) {
+  const [draft, setDraft] = useState(null)
+  return (
+    <input type="text" inputMode="decimal" placeholder="0"
+      className="w-24 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-right text-base"
+      value={draft ?? fmtInput(value)}
+      onFocus={() => setDraft(fmtInput(value))}
+      onChange={(e) => {
+        const raw = e.target.value
+        setDraft(raw)
+        const v = Number(raw.replace(/[,\s]/g, ''))
+        if (raw.trim() === '') onChange('')
+        else if (!Number.isNaN(v)) onChange(v)
+      }}
+      onBlur={() => setDraft(null)} />
+  )
+}
+
 function NumRow({ label, unit, value, onChange, hint }) {
   const [draft, setDraft] = useState(null)
   return (
