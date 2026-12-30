@@ -8,7 +8,7 @@ const uid = () => Math.random().toString(36).slice(2, 10)
 const yen = (v) => `${Math.round(Number(v) || 0).toLocaleString()}円`
 const man = (v) => `${(Math.round(((Number(v) || 0) / 10000) * 10) / 10).toLocaleString()}万円`
 
-export default function DiyView({ list, setList, onOpenList }) {
+export default function DiyView({ list, setList }) {
   const items = list || []
   const diy = items.filter((x) => x.cat === 'diy')
   const [openId, setOpenId] = useState(null)
@@ -46,8 +46,7 @@ export default function DiyView({ list, setList, onOpenList }) {
           </div>
         )}
         <p className="mt-1 text-[11px] text-stone-400">
-          「資金」の品目リストのDIYと同じデータです。ここで直すと品目リストと総額にも反映されます。
-          <button className="ml-1 font-bold text-moss" onClick={onOpenList}>品目リストを見る</button>
+          ここで直した金額は、予算の総額（暮らしの準備）とお金ちゃんにも反映されます。
         </p>
       </section>
 

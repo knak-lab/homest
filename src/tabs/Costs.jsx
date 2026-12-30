@@ -125,24 +125,19 @@ export function DocList({ hid, c, checks, furnishYen, furnishBy, importButton, o
             <p className="text-xs font-bold text-rose-600">見積なしの見込み（仮置き）</p>
             <p className="text-base font-black">{man(furnishYen + checkAdded.reduce((t, k) => t + Number(checks[k.key].amount), 0))}</p>
           </div>
-          {furnishYen > 0 && (
-            <button onClick={() => onGo?.('funds', 'furnish')} className="flex w-full items-center justify-between rounded-lg py-1.5 text-left active:bg-stone-50">
-              <span className="min-w-0">
-                <span className="block text-stone-700">家具・家電とDIY（品目リスト）</span>
-                <span className="block text-[11px] text-stone-400">
-                  {(furnishBy || []).filter((x) => x.yen).map((x) => `${x.label} ${man(x.yen)}`).join(' ・ ')}
-                </span>
-              </span>
-              <span className="flex shrink-0 items-center gap-1 font-bold">{man(furnishYen)}<span className="text-stone-300">›</span></span>
+          {(furnishBy || []).filter((x) => x.yen).map((x) => (
+            <button key={x.key} onClick={() => onGo?.(x.key === 'diy' ? 'diy' : 'furniture')} className="flex w-full items-center justify-between rounded-lg py-1.5 text-left active:bg-stone-50">
+              <span className="text-stone-700">{x.label}<span className="ml-1 text-[11px] text-stone-400">{x.key === 'diy' ? 'DIYタブ' : '家具タブ'}</span></span>
+              <span className="flex shrink-0 items-center gap-1 font-bold">{man(x.yen)}<span className="text-stone-300">›</span></span>
             </button>
-          )}
+          ))}
           {checkAdded.map((k) => (
             <button key={k.key} onClick={() => onGo?.('checks')} className="flex w-full items-center justify-between rounded-lg py-1.5 text-left active:bg-stone-50">
               <span className="text-stone-700">{k.label}<span className="ml-1 text-[11px] text-stone-400">抜け漏れで入力</span></span>
               <span className="flex shrink-0 items-center gap-1 font-bold">{man(checks[k.key].amount)}<span className="text-stone-300">›</span></span>
             </button>
           ))}
-          <p className="mt-1 text-[11px] text-stone-400">タップすると、品目リスト（資金）や抜け漏れチェックで中身を見て編集できます</p>
+          <p className="mt-1 text-[11px] text-stone-400">タップすると、家具・DIY・抜け漏れのタブで中身を見て編集できます</p>
         </div>
       )}
       <div className="flex gap-2 pt-1">

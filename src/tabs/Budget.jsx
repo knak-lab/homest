@@ -249,12 +249,13 @@ export default function Budget({ ctx, embedded }) {
     const sm = summary
     const openChecks = CHECKS.filter((k) => !k.list && !plan.cost_checks?.[k.key]?.state).length
     const SUBS = [
+      { id: 'funds', label: '資金' },
       { id: 'items', label: '明細' },
+      { id: 'furniture', label: '家具' },
+      { id: 'diy', label: 'DIY' },
       { id: 'pay', label: '支払い' },
       { id: 've', label: 'VE・CD' },
       { id: 'checks', label: '抜け漏れ', badge: openChecks },
-      { id: 'diy', label: 'DIY' },
-      { id: 'funds', label: '資金' },
     ]
     return (
       <div ref={rootRef} className={embedded ? 'p-3' : 'absolute inset-0 overflow-y-auto p-3 pb-24'}>
@@ -298,7 +299,7 @@ export default function Budget({ ctx, embedded }) {
 
           {sub === 'items' && (
             <DocList hid={hid} c={costs} checks={plan.cost_checks} furnishYen={furnishYen} importButton={importBtn}
-              furnishBy={FURNISH_CATS.map((fc) => ({ label: fc.label.replace(/（.*）/, ''), yen: furnishTotals(plan.furnish_items)[fc.key] || 0 }))}
+              furnishBy={FURNISH_CATS.map((fc) => ({ key: fc.key, label: fc.label.replace(/（.*）/, ''), yen: furnishTotals(plan.furnish_items)[fc.key] || 0 }))}
               onGo={(to, anchor) => {
                 setSub(to)
                 setTimeout(() => {
@@ -310,7 +311,8 @@ export default function Budget({ ctx, embedded }) {
           {sub === 'pay' && <PaymentsView hid={hid} c={costs} />}
           {sub === 've' && <VeView hid={hid} c={costs} summary={sm} />}
           {sub === 'checks' && <ChecksView checks={plan.cost_checks} setChecks={setChecks} furnishYen={furnishYen} />}
-          {sub === 'diy' && <DiyView list={plan.furnish_items} setList={setFurnish} onOpenList={() => { setSub('funds'); setTimeout(() => document.getElementById('furnish')?.scrollIntoView({ behavior: 'smooth' }), 50) }} />}
+          {sub === 'diy' && <DiyView list={plan.furnish_items} setList={setFurnish} />}
+          {sub === 'furniture' && <FurnishSection list={plan.furnish_items} setList={setFurnish} only="furniture" />}
           {sub === 'funds' && (
             <>
               <section className="space-y-2 rounded-xl bg-white p-3 shadow-sm">
@@ -319,7 +321,6 @@ export default function Budget({ ctx, embedded }) {
                 <FundSources plan={plan} update={update} />
                 <Row label="借入金（総額−頭金）"><span className={`font-bold ${r.loan < 0 ? 'text-rose-600' : ''}`}>{fmtMan(r.loan)}</span></Row>
               </section>
-              <FurnishSection list={plan.furnish_items} setList={setFurnish} />
             </>
           )}
           <p className="text-center text-[11px] text-stone-400">homest とお金ちゃんの「家」タブで同じ内容を表示しています</p>
@@ -566,7 +567,7 @@ function Select({ label, value, options, onChange }) {
 const yen = (n) => `${Math.round(n).toLocaleString()}円`
 const newId = () => Math.random().toString(36).slice(2, 10)
 
-function FurnishSection({ list, setList }) {
+function FurnishSection({ list, setList, only }) {
   const items = list || []
   const t = furnishTotals(items)
   const edit = (id, patch) => setList(items.map((x) => (x.id === id ? { ...x, ...patch } : x)))
@@ -582,11 +583,11 @@ function FurnishSection({ list, setList }) {
   return (
     <section id="furnish" className="scroll-mt-14 space-y-2 rounded-xl bg-white p-3 shadow-sm">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-bold">🛋️ 家具・家電とDIYの品目</h3>
-        <span className="text-sm font-bold">{t.all ? fmtMan(t.all / 10000) : '—'}</span>
+        <h3 className="text-sm font-bold">{only === 'furniture' ? '🛋️ 家具・家電' : '🛋️ 家具・家電とDIYの品目'}</h3>
+        <span className="text-sm font-bold">{(only ? t[only] : t.all) ? fmtMan((only ? t[only] : t.all) / 10000) : '—'}</span>
       </div>
       <p className="text-[11px] text-stone-400">
-        チェックを入れた品目の合計が、諸経費の「家具・家電」「DIY」に入ります（お金ちゃんの「家」タブにも反映）。値段は1つあたりの税込の円です
+        {only ? 'チェックを入れた品目の合計が、予算の「暮らしの準備」に入ります（お金ちゃんにも反映）。DIYは「DIY」タブで管理します。値段は1つあたりの税込の円です' : 'チェックを入れた品目の合計が、諸経費の「家具・家電」「DIY」に入ります（お金ちゃんの「家」タブにも反映）。値段は1つあたりの税込の円です'}
       </p>
       {!items.length && (
         <button type="button" onClick={seed}
@@ -594,7 +595,7 @@ function FurnishSection({ list, setList }) {
           3Dプランの品目と目安の値段を入れる
         </button>
       )}
-      {FURNISH_CATS.map((c) => {
+      {FURNISH_CATS.filter((c) => !only || c.key === only).map((c) => {
         const rows = items.filter((x) => x.cat === c.key)
         return (
           <details key={c.key} className="rounded-lg border border-stone-200 px-2 py-1" open>
