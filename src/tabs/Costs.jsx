@@ -825,12 +825,15 @@ export async function importCosts(hid, json, c, { checks, setChecks, plan, updat
   try { d = typeof json === 'string' ? JSON.parse(json) : json } catch { return alert('ファイルを読めませんでした（JSONではありません）') }
   if (d?.format !== 'homest-costs' || !Array.isArray(d.docs)) return alert('homestの費用データではありません')
   const itemN = d.docs.reduce((s, x) => s + (x.items?.length || 0), 0)
-  const dup = d.docs.filter((x) => c.docs.some((y) => y.vendor === x.vendor && y.title === x.title))
+  const dup = d.docs.filter((x) => c.docs.some((y) => y.vendor === x.vendor && y.title === x.title && c.items.some((i) => i.doc_id === y.id)))
   if (!confirm(`見積書 ${d.docs.length}件・明細 ${itemN}行・支払い ${d.docs.reduce((s, x) => s + (x.payments?.length || 0), 0)}件・VE/CD ${d.ve?.length || 0}件を追加します。${dup.length ? `\n\n※同じ業者・書類名がすでに${dup.length}件あります。二重に入ります` : ''}`)) return
   // 建物のパターンとして入れ、ほかのパターンを合計から外す（exclusive）
+  // 前回の取り込みが途中で止まって明細が空のままの見積書（同じ業者名・書類名）
+  const emptyOf = (doc) => c.docs.filter((y) => y.vendor === (doc.vendor || '') && y.title === (doc.title || '') && !c.items.some((i) => i.doc_id === y.id))
   const switchOff = []
   for (const doc of d.docs.filter((x) => x.exclusive && x.pattern_name)) {
-    const others = c.docs.filter((y) => y.bucket === (doc.bucket || 'building') && inTotal(y))
+    const skip = new Set(emptyOf(doc).map((y) => y.id))
+    const others = c.docs.filter((y) => y.bucket === (doc.bucket || 'building') && inTotal(y) && !skip.has(y.id))
     if (others.length && confirm(`「${doc.pattern_name}」を合計に使い、${others.map((y) => `「${patternLabel(y)}」`).join('')}を合計から外しますか？\n（キャンセルすると両方とも合計に入ります。タブのチェックであとから切り替えられます）`)) switchOff.push(...others)
   }
   let sort = Math.max(0, ...c.docs.map((x) => x.sort || 0))
@@ -843,12 +846,14 @@ export async function importCosts(hid, json, c, { checks, setChecks, plan, updat
     }
     if (head.pattern_name) row.pattern_name = head.pattern_name
     if (head.in_total === false) row.in_total = false
-    // 前回の取り込みが途中で止まって明細が空のままの見積書があれば、それを使って入れ直す
-    const empty = c.docs.find((y) => y.vendor === row.vendor && y.title === row.title && !c.items.some((i) => i.doc_id === y.id))
+    // 明細が空のままの見積書があれば、1つ目に入れ直し、ほかの空のものは消す
+    const [empty, ...extra] = emptyOf(head)
     let data
     if (empty) {
       data = { id: empty.id }
       await supabase.from('cost_payments').delete().eq('doc_id', empty.id)
+      await supabase.from('cost_docs').update({ in_total: head.in_total !== false, ...(head.pattern_name ? { pattern_name: head.pattern_name } : {}) }).eq('id', empty.id)
+      for (const y of extra) await supabase.from('cost_docs').delete().eq('id', y.id)
     } else {
       const r = await supabase.from('cost_docs').insert(row).select('id').single()
       if (r.error) {
