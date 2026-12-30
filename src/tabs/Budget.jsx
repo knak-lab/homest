@@ -216,7 +216,36 @@ export default function Budget({ ctx, embedded }) {
   }
 
   const setChecks = (v) => update({ cost_checks: v })
-  const doImport = (text) => importCosts(hid, text, costs, { checks: plan.cost_checks, setChecks, plan, update })
+  // 取り込み：見積（homest-costs）と DIYの詳細見積（homest-diy）の両方を受け付ける
+  const doImport = (text) => {
+    let d = null
+    try { d = JSON.parse(text) } catch { /* importCosts が知らせる */ }
+    if (d?.format === 'homest-diy') return importDiy(d)
+    return importCosts(hid, text, costs, { checks: plan.cost_checks, setChecks, plan, update })
+  }
+  // DIYの品目に詳細見積を入れる（同じ名前の品目があれば明細を置き換え、なければ追加）
+  const importDiy = (d) => {
+    const list = plan.furnish_items || []
+    const rid = () => Math.random().toString(36).slice(2, 10)
+    let next = [...list]
+    const msgs = []
+    for (const it of d.items || []) {
+      const key = it.match || it.name
+      const idx = next.findIndex((x) => x.cat === 'diy' && (x.name === it.name || (key && x.name.includes(key))))
+      const parts = (it.parts || []).map((pt) => ({ id: rid(), kind: pt.kind || '材料', name: pt.name || '', spec: pt.spec || '', qty: pt.qty ?? 1, unit: pt.unit || '', price: pt.price ?? '', on: pt.on !== false }))
+      if (idx >= 0) {
+        msgs.push(`「${next[idx].name}」の明細を${parts.length}行で置き換え`)
+        next[idx] = { ...next[idx], name: it.name || next[idx].name, parts, note: it.note ?? next[idx].note, on: true }
+      } else {
+        msgs.push(`「${it.name}」を${parts.length}行で追加`)
+        next = [...next, { id: rid(), cat: 'diy', name: it.name || '', qty: 1, price: '', on: true, url: '', note: it.note || '', parts }]
+      }
+    }
+    if (!msgs.length) return alert('取り込むDIYの品目がありません')
+    if (!confirm(`DIYの詳細見積を取り込みます\n・${msgs.join('\n・')}`)) return
+    setFurnish(next)
+    setSub('diy')
+  }
   // 予算の中身をファイルに書き出す（Claudeに見せて突き合わせる用。見積・明細・支払い・VE・抜け漏れ・品目・集計）
   const exportAll = () => {
     const data = {
@@ -311,7 +340,9 @@ export default function Budget({ ctx, embedded }) {
           {sub === 'pay' && <PaymentsView hid={hid} c={costs} />}
           {sub === 've' && <VeView hid={hid} c={costs} summary={sm} />}
           {sub === 'checks' && <ChecksView checks={plan.cost_checks} setChecks={setChecks} furnishYen={furnishYen} />}
-          {sub === 'diy' && <DiyView list={plan.furnish_items} setList={setFurnish} />}
+          {sub === 'diy' && <DiyView list={plan.furnish_items} setList={setFurnish} importButton={
+            <ImportButton onFile={doImport} className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs text-stone-600">📥 取り込み</ImportButton>
+          } />}
           {sub === 'furniture' && <FurnishSection list={plan.furnish_items} setList={setFurnish} only="furniture" />}
           {sub === 'funds' && (
             <>

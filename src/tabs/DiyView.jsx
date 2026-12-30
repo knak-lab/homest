@@ -8,7 +8,7 @@ const uid = () => Math.random().toString(36).slice(2, 10)
 const yen = (v) => `${Math.round(Number(v) || 0).toLocaleString()}円`
 const man = (v) => `${(Math.round(((Number(v) || 0) / 10000) * 10) / 10).toLocaleString()}万円`
 
-export default function DiyView({ list, setList }) {
+export default function DiyView({ list, setList, importButton }) {
   const items = list || []
   const diy = items.filter((x) => x.cat === 'diy')
   const [openId, setOpenId] = useState(null)
@@ -39,6 +39,7 @@ export default function DiyView({ list, setList }) {
           <p className="text-sm font-bold">🔨 DIYの合計</p>
           <p className="text-xl font-black">{man(total)}</p>
         </div>
+        {importButton && <div className="mt-1 flex justify-end">{importButton}</div>}
         <p className="text-[11px] text-stone-500">{diy.length}品目・詳細見積あり {detailed}品目</p>
         {Object.keys(byKind).length > 0 && (
           <div className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-stone-600">
