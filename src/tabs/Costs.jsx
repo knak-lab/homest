@@ -843,9 +843,18 @@ export async function importCosts(hid, json, c, { checks, setChecks, plan, updat
     }
     if (head.pattern_name) row.pattern_name = head.pattern_name
     if (head.in_total === false) row.in_total = false
-    const { data, error } = await supabase.from('cost_docs').insert(row).select('id').single()
-    if (error) {
-      return alert(/in_total|pattern_name/.test(error.message) ? 'データベースの更新（supabase/migrations/0013_cost_patterns.sql）を SQL Editor で一度実行してください' : error.message)
+    // 前回の取り込みが途中で止まって明細が空のままの見積書があれば、それを使って入れ直す
+    const empty = c.docs.find((y) => y.vendor === row.vendor && y.title === row.title && !c.items.some((i) => i.doc_id === y.id))
+    let data
+    if (empty) {
+      data = { id: empty.id }
+      await supabase.from('cost_payments').delete().eq('doc_id', empty.id)
+    } else {
+      const r = await supabase.from('cost_docs').insert(row).select('id').single()
+      if (r.error) {
+        return alert(/in_total|pattern_name/.test(r.error.message) ? 'データベースの更新（supabase/migrations/0013_cost_patterns.sql）を SQL Editor で一度実行してください' : r.error.message)
+      }
+      data = r.data
     }
     ids.push(data.id)
     if (items.length) {
@@ -853,10 +862,16 @@ export async function importCosts(hid, json, c, { checks, setChecks, plan, updat
         household_id: hid, doc_id: data.id, section: it.section || '', name: it.name || '', spec: it.spec || '',
         qty: it.qty ?? null, unit: it.unit || '', unit_price: it.unit_price ?? null, amount: it.amount ?? null,
         taxable: it.taxable !== false, status: it.status || null, bucket: it.bucket || null, note: it.note || '', sort: i + 1,
-        ...(it.adopted === false ? { adopted: false } : {}),
       }))
+      // まとめて入れるときは全行で同じ列にそろえる（そろっていないと空欄が「値なし」になり失敗する）
+      if (items.some((it) => it.adopted === false)) rows.forEach((r, i) => { r.adopted = items[i].adopted !== false })
       const r = await supabase.from('cost_items').insert(rows)
-      if (r.error) return alert(r.error.message)
+      if (r.error) {
+        await c.reload()
+        return alert(/adopted/.test(r.error.message)
+          ? 'データベースの更新（supabase/migrations/0014_cost_item_adopted.sql）を SQL Editor で一度実行してから、もう一度取り込んでください'
+          : `明細を入れられませんでした：${r.error.message}\nもう一度取り込むと、空の見積書に入れ直します`)
+      }
     }
     if (payments.length) {
       const r = await supabase.from('cost_payments').insert(payments.map((p, i) => ({
