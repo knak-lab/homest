@@ -223,28 +223,43 @@ export default function Budget({ ctx, embedded }) {
     if (d?.format === 'homest-diy') return importDiy(d)
     return importCosts(hid, text, costs, { checks: plan.cost_checks, setChecks, plan, update })
   }
-  // DIYの品目に詳細見積を入れる（同じ名前の品目があれば明細を置き換え、なければ追加）
+  // 家具・DIYの品目を取り込む（同じ名前の品目があれば置き換え、なければ追加）
+  // cat が 'furniture' なら家具（単価×数量・エリア）、省略時は DIY の詳細見積（parts）
   const importDiy = (d) => {
     const list = plan.furnish_items || []
     const rid = () => Math.random().toString(36).slice(2, 10)
     let next = [...list]
     const msgs = []
+    const cats = new Set()
     for (const it of d.items || []) {
+      const cat = it.cat === 'furniture' ? 'furniture' : 'diy'
+      cats.add(cat)
       const key = it.match || it.name
-      const idx = next.findIndex((x) => x.cat === 'diy' && (x.name === it.name || (key && x.name.includes(key))))
+      const idx = next.findIndex((x) => x.cat === cat && (x.name === it.name || (key && x.name.includes(key))))
       const parts = (it.parts || []).map((pt) => ({ id: rid(), kind: pt.kind || '材料', name: pt.name || '', spec: pt.spec || '', qty: pt.qty ?? 1, unit: pt.unit || '', price: pt.price ?? '', on: pt.on !== false }))
+      const fields = {
+        name: it.name, on: true,
+        ...(it.note != null ? { note: it.note } : {}),
+        ...(it.url != null ? { url: it.url } : {}),
+        ...(it.qty != null ? { qty: it.qty } : {}),
+        ...(it.price != null ? { price: it.price } : {}),
+        ...(cat === 'furniture' && it.area ? { area: it.area } : {}),
+        ...(parts.length || cat === 'diy' ? { parts } : {}),
+      }
+      const what = parts.length ? `${parts.length}行の明細` : `${((Number(it.qty) || 1) * (Number(it.price) || 0)).toLocaleString()}円`
+      const where = cat === 'furniture' ? `家具${it.area ? `（${it.area}）` : ''}` : 'DIY'
       if (idx >= 0) {
-        msgs.push(`「${next[idx].name}」の明細を${parts.length}行で置き換え`)
-        next[idx] = { ...next[idx], name: it.name || next[idx].name, parts, note: it.note ?? next[idx].note, on: true }
+        msgs.push(`${where}「${next[idx].name}」を${what}で置き換え`)
+        next[idx] = { ...next[idx], ...fields, name: it.name || next[idx].name }
       } else {
-        msgs.push(`「${it.name}」を${parts.length}行で追加`)
-        next = [...next, { id: rid(), cat: 'diy', name: it.name || '', qty: 1, price: '', on: true, url: '', note: it.note || '', parts }]
+        msgs.push(`${where}に「${it.name}」を${what}で追加`)
+        next = [...next, { id: rid(), cat, qty: 1, price: '', url: '', note: '', ...(cat === 'furniture' ? { area: '' } : {}), ...fields, name: it.name || '' }]
       }
     }
-    if (!msgs.length) return alert('取り込むDIYの品目がありません')
-    if (!confirm(`DIYの詳細見積を取り込みます\n・${msgs.join('\n・')}`)) return
+    if (!msgs.length) return alert('取り込む品目がありません')
+    if (!confirm(`品目を取り込みます\n・${msgs.join('\n・')}`)) return
     setFurnish(next)
-    setSub('diy')
+    setSub(cats.has('diy') ? 'diy' : 'furniture')
   }
   // 予算の中身をファイルに書き出す（Claudeに見せて突き合わせる用。見積・明細・支払い・VE・抜け漏れ・品目・集計）
   const exportAll = () => {
@@ -343,7 +358,14 @@ export default function Budget({ ctx, embedded }) {
           {sub === 'diy' && <DiyView list={plan.furnish_items} setList={setFurnish} importButton={
             <ImportButton onFile={doImport} className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs text-stone-600">📥 取り込み</ImportButton>
           } />}
-          {sub === 'furniture' && <FurnishSection list={plan.furnish_items} setList={setFurnish} only="furniture" />}
+          {sub === 'furniture' && (
+            <div className="space-y-2">
+              <div className="flex justify-end">
+                <ImportButton onFile={doImport} className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs text-stone-600">📥 取り込み</ImportButton>
+              </div>
+              <FurnishSection list={plan.furnish_items} setList={setFurnish} only="furniture" />
+            </div>
+          )}
           {sub === 'funds' && (
             <>
               <section className="space-y-2 rounded-xl bg-white p-3 shadow-sm">
