@@ -6,7 +6,7 @@ export const FURNISH_CATS = [
 ]
 
 // 家具・家電のエリア（間取りの場所）
-export const FURNISH_AREAS = ['キッチン', 'ダイニング', '土間', '客間', 'ランドリー・脱衣', '二階リビング', '子供部屋', '寝室', 'デッキ', 'NIDO']
+export const FURNISH_AREAS = ['キッチン', 'ダイニング', '土間', '客間', 'ランドリー・脱衣', '二階リビング', '子供部屋', '寝室', '外構', 'NIDO']
 
 // 名前からはっきり分かるものだけエリアを推測する（分からないものは未設定のまま）
 const AREA_GUESS = [
@@ -14,12 +14,15 @@ const AREA_GUESS = [
   [/ダイニング/, 'ダイニング'],
   [/洗濯|乾燥機|脱衣|ランドリー/, 'ランドリー・脱衣'],
   [/ベッド|マットレス/, '寝室'],
-  [/デッキ|ブランコ/, 'デッキ'],
+  [/デッキ|ブランコ|芝刈|外構|庭/, '外構'],
   [/薪ストーブ/, '土間'],
   [/客間/, '客間'],
   [/子供|子ども/, '子供部屋'],
   [/NIDO/i, 'NIDO'],
 ]
+// 以前のエリア名を今の名前に読み替える
+const AREA_RENAME = { 'デッキ': '外構' }
+export const migrateAreas = (list) => (list ? list.map((x) => (AREA_RENAME[x.area] ? { ...x, area: AREA_RENAME[x.area] } : x)) : list)
 export const guessArea = (name) => AREA_GUESS.find(([re]) => re.test(name || ''))?.[1] || ''
 
 const F = (name, qty, price, note = '', url = '') => ({ cat: 'furniture', name, qty, price, note, url, area: guessArea(name) })

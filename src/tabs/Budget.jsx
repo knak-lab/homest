@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { FURNISH_CATS, FURNISH_SEED, FURNISH_AREAS, guessArea, furnishTotals, itemTotal } from './furnishItems'
+import { FURNISH_CATS, FURNISH_SEED, FURNISH_AREAS, guessArea, furnishTotals, itemTotal, migrateAreas } from './furnishItems'
 import DiyView from './DiyView'
 import { useCosts, DocList, PaymentsView, VeView, ChecksView, importCosts, ImportButton, StatusBar } from './Costs'
 import { costSummary, BUCKETS, STATUSES, CHECKS, man as manYen } from '../lib/costs'
@@ -86,7 +86,7 @@ export default function Budget({ ctx, embedded }) {
     if (p.error) return setStatus('error')
     exists.current = Boolean(p.data)
     setPlan(p.data
-      ? { ...EMPTY, ...Object.fromEntries(Object.entries(p.data).map(([k, v]) => [k, v ?? (FIELDS.includes(k) ? '' : v)])), misc_items: p.data.misc_items || {}, furnish_items: p.data.furnish_items || null, cost_checks: p.data.cost_checks || {} }
+      ? { ...EMPTY, ...Object.fromEntries(Object.entries(p.data).map(([k, v]) => [k, v ?? (FIELDS.includes(k) ? '' : v)])), misc_items: p.data.misc_items || {}, furnish_items: migrateAreas(p.data.furnish_items) || null, cost_checks: p.data.cost_checks || {} }
       : { ...EMPTY, misc_items: {}, furnish_items: null, cost_checks: {} })
     setLands(l.data || [])
     setBuilders(b.data || [])
